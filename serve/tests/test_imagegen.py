@@ -15,6 +15,7 @@ import time
 import unittest
 from pathlib import Path
 
+from serve.config import build_parser
 from serve.frontend import ChatTemplate
 from serve.handler import serve
 from serve.images import Images, ImagesConfig, ImagesError, check, openai_params
@@ -77,6 +78,15 @@ class ExclusiveLease(unittest.TestCase):
         with self.assertRaises(Exception):
             self.router.join_image()
         self.router._sleep_control = False
+
+
+class ImageConfig(unittest.TestCase):
+    def test_cli_accepts_sd_server_and_offload(self):
+        a = build_parser().parse_args(["--mock-engine", "--images-server", "/tmp/sd-server",
+                                       "--images-models", "/tmp/models", "--images-offload-to-cpu"])
+        self.assertEqual(a.images_server, "/tmp/sd-server")
+        self.assertEqual(a.images_models, "/tmp/models")
+        self.assertTrue(a.images_offload_to_cpu)
 
 
 class ImageGeneration(unittest.TestCase):

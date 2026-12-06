@@ -619,7 +619,8 @@ def main() -> int:
         folder = a.images_models or str(ROOT / "models" / "images")
         router.images = Images(ImagesConfig(server=a.images_server, models=folder,
                                             card=a.images_card, port=a.images_port,
-                                            cap_gib=a.images_cap_gib, ffmpeg=a.images_ffmpeg or None), router)
+                                            cap_gib=a.images_cap_gib, ffmpeg=a.images_ffmpeg or None,
+                                            offload_to_cpu=a.images_offload_to_cpu), router)
         print(tagged("images", f"sd-server={a.images_server} card={a.images_card} models={folder} "
                                f"localhost-port={a.images_port}"), flush=True)
     httpd = serve(router, host=a.host, port=a.port)
