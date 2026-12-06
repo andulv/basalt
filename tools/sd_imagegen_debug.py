@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Print the exact sd-server command and JSON request used by Basalt imagegen.
 
-This script does not load Basalt or start sd-server unless --send is supplied.
---send sends the request to an already running sd-server on localhost.
+This script never starts Basalt or sd-server. With --send it sends the
+request to an already-running manual sd-server on localhost.
 """
 from __future__ import annotations
 
