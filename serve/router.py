@@ -19,7 +19,7 @@ import hashlib
 import threading
 import time
 
-from serve.engine.errors import EngineDied, EngineStartError, EngineStuck, GpuBusy, ModelUnavailable, ServerStarting
+from serve.engine.errors import EngineDied, EngineStartError, EngineStuck, GpuBusy, ModelBusy, ModelUnavailable, ServerStarting
 from serve.live import LiveRequests
 from serve.parking import ModelCache
 from serve.service import available_ram_mib
@@ -57,12 +57,13 @@ def gib(mib: int) -> str:
 
 class Turn:
     """A request's place: waiting in the queue, then granted until it leaves. A preload holds nothing once granted."""
-    __slots__ = ("svc", "state", "error", "holds", "at", "replica", "generation", "session", "prefix")
+    __slots__ = ("svc", "state", "error", "holds", "at", "replica", "generation", "session", "prefix", "exclusive")
 
-    def __init__(self, svc, holds: bool = True, *, generation: bool = False, session: bytes | None = None, prefix: str = ""):
+    def __init__(self, svc, holds: bool = True, *, generation: bool = False, session: bytes | None = None, prefix: str = "", exclusive: bool = False):
         self.svc, self.holds, self.state, self.error, self.at = svc, holds, WAITING, None, time.time()
         self.replica, self.generation, self.session = svc, generation, session
         self.prefix = prefix[:POOL_PREFIX_CHARS]
+        self.exclusive = exclusive
 
 
 def load_failure(name: str, e: Exception) -> Exception:
@@ -285,6 +286,29 @@ class Router:
                 self.cv.notify_all()
         return turn
 
+    def join_image(self) -> Turn:
+        """Enqueue an exclusive GPU lease behind earlier turns, before later chat turns.
+
+        A normal router.join() does NOT provide exclusivity for continuous batching:
+        multiple requests can run without holding the service FIFO. The router worker
+        grants this lease only after all already-granted requests have left. While
+        held, new chat turns stay queued; sd-server may safely take the GPU.
+        """
+        with self.cv:
+            if self.stopping:
+                raise EngineDied("the server is stopping")
+            if self.external_sleep is not None or self._sleep_control:
+                raise GpuBusy("the GPU is held by an external owner")
+            # self.cv is already held; shown() takes that same non-reentrant lock.
+            svc = self.current or self._front
+            if svc is None:
+                raise ModelBusy("no chat model is registered yet")
+            turn = Turn(svc, exclusive=True)
+            self.queue.append(turn)
+            self._start_worker()
+            self.cv.notify_all()
+            return turn
+
     def preload(self, svc) -> None:
         """Load `svc` through the queue, with no request behind it."""
         with self.cv:
@@ -307,6 +331,8 @@ class Router:
         with self.cv:
             if turn.state == GRANTED and turn.holds:
                 self.running -= 1
+                if turn.exclusive:
+                    self._unloading = None  # release GPU lease after sd-server has finished its turn
                 if turn.generation and turn.svc in self.pools:
                     self.in_flight[turn.replica] -= 1
             elif turn.state == WAITING:
@@ -534,10 +560,13 @@ class Router:
         self.running += bool(turn.holds)
 
     def _grant_batch(self, svc) -> None:
-        """Every queued request for `svc` goes now. Caller holds the lock."""
-        for turn in [t for t in self.queue if t.svc is svc]:
-            self.queue.remove(turn)
-            self._grant(turn)
+        """Grant same-model turns up to (but never across) an exclusive image lease."""
+        for turn in list(self.queue):
+            if turn.exclusive:
+                break
+            if turn.svc is svc:
+                self.queue.remove(turn)
+                self._grant(turn)
         self.cv.notify_all()
 
     def _fail_batch(self, svc, error: Exception) -> None:
@@ -553,6 +582,16 @@ class Router:
                     if self.stopping:
                         return
                     head = self.queue[0].svc if self.queue else None
+                    if self.queue and self.queue[0].exclusive:
+                        # The image lease must wait for ALL active batch slots, not only a FIFO.
+                        if self.running == 0 and not self._unloading and not self.swap:
+                            lease = self.queue.popleft()
+                            self._grant(lease)
+                            self._unloading = lease.svc  # blocks all later chat and model swaps
+                            self.cv.notify_all()
+                        else:
+                            self.cv.wait()
+                        continue
                     if head is not None and head is self.current and not self._unloading:
                         self._grant_batch(head)
                     elif head is not None and self.running == 0 and not self._unloading:
