@@ -299,7 +299,8 @@ class Router:
                 raise EngineDied("the server is stopping")
             if self.external_sleep is not None or self._sleep_control:
                 raise GpuBusy("the GPU is held by an external owner")
-            svc = self.shown()  # _front is available once the first model is registered
+            # self.cv is already held; shown() takes that same non-reentrant lock.
+            svc = self.current or self._front
             if svc is None:
                 raise ModelBusy("no chat model is registered yet")
             turn = Turn(svc, exclusive=True)
