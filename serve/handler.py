@@ -49,6 +49,7 @@ HOSTED_TOOLS_NOTED_MAX = 64                 # cap tracked unknown hosted-tool na
 # editor or an HTTP tool) rather than a path that does not exist, so it is told the method, not "not found" (#1220).
 POST_ONLY_PATHS = frozenset({
     "/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/messages/count_tokens", "/v1/responses",
+    "/v1/images/generations",
     "/tokenize", "/detokenize", "/api/v1/generate", "/api/extra/generate/stream", "/api/extra/tokencount",
 })
 # OpenAI families this server has no route of at all: any path in one - the family or anything under it - is refused
@@ -57,7 +58,7 @@ POST_ONLY_PATHS = frozenset({
 # stored chat completions, stay unknown URLs.
 NOT_IMPLEMENTED_FAMILIES = (
     "/v1/assistants", "/v1/audio", "/v1/batches", "/v1/chatkit", "/v1/containers", "/v1/conversations",
-    "/v1/embeddings", "/v1/evals", "/v1/files", "/v1/fine-tunes", "/v1/fine_tuning", "/v1/images",
+    "/v1/embeddings", "/v1/evals", "/v1/files", "/v1/fine-tunes", "/v1/fine_tuning",
     "/v1/moderations", "/v1/organization", "/v1/realtime", "/v1/skills", "/v1/threads", "/v1/uploads",
     "/v1/vector_stores", "/v1/videos", "/v1/webhooks",
 )
@@ -779,6 +780,32 @@ def make_handler(target: Service | Router):
                         self._json(503, {"error": {"type": "server_error", "message": str(e)}})
                     except ValueError as e:
                         self._json(409, {"error": {"type": "server_error", "message": str(e)}})
+                    return
+                if path == "/v1/images/generations":
+                    # sd-server is a separate process which owns the shared GPU in
+                    # an exclusive router lease. The API key is handled like other /v1 routes.
+                    images = getattr(router, "images", None)
+                    if images is None:
+                        self._json(404, {"error": {"type": "invalid_request_error",
+                                                  "message": "image generation is disabled (--images-server)"}})
+                        return
+                    from serve.images import ImagesError, openai_params
+                    try:
+                        job = images.submit(openai_params(req), source="openai")
+                    except ImagesError as e:
+                        self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
+                        return
+                    cancel = self._client_cancel()
+                    while not images.wait(job, 1.0):
+                        if cancel.is_set():
+                            images.cancel(job.id)
+                            raise ClientGone
+                    if job.state == "completed":
+                        self._json(200, {"created": int(job.finished or time.time()),
+                                         "data": [{"b64_json": png} for png in job.images]})
+                    else:
+                        self._json(500, {"error": {"type": "server_error",
+                                                  "message": job.error or job.state}})
                     return
                 requested = req.get("model")
                 # llama.cpp's tokenizer and template routes name no model: the shown one's tokenizer, as /props describes it

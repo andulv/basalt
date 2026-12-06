@@ -221,6 +221,7 @@ class Service:
         self.embeddings = threading.local()           # this request's image embeddings file
         self.api_key = ""                              # when set, /v1/* requires it
         self.image_sources = ImageSources()             # --image-url-host and --image-dir; remote, as is any default
+        self.release_gpu = None  # imagegen: stop sd-server before chat model loads or wakes
         self.images_lock = threading.Lock()
         self.images_waiting = 0                         # bytes of read images waiting for their turn to encode
         # put a non-default reasoning effort in a system turn before the answer so the cached prefix survives
@@ -483,6 +484,10 @@ class Service:
     def _ensure_loaded(self):
         if self.stopping.is_set():
             raise EngineDied("the server is stopping")
+        # GPU-ownership handoff: the image worker owns the card until a chat turn
+        # is granted. The hook is a no-op if sd-server was never started.
+        if self.release_gpu is not None:
+            self.release_gpu()
         woke = getattr(self.engine, "asleep", False) is not True or self._wake()
         if self.loaded():
             if self._vision_down():

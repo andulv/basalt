@@ -609,6 +609,19 @@ def main() -> int:
                           int(flag_value(cli_engine, "--max-context") or flag_value(file_engine, "--max-context") or 0))
                          for m, _, file_engine, cli_engine in settings])
     router = Router([], shared=shared, registry=registry)
+    router.images = None
+    if a.images_server and a.images_server != "off":
+        from serve.images import Images, ImagesConfig
+        if a.images_port == a.port:
+            fail("--images-port must differ from --port")
+        if a.images_port < 1 or a.images_port > 65535 or a.images_card < 0:
+            fail("--images-port or --images-card has an invalid value")
+        folder = a.images_models or str(ROOT / "models" / "images")
+        router.images = Images(ImagesConfig(server=a.images_server, models=folder,
+                                            card=a.images_card, port=a.images_port,
+                                            cap_gib=a.images_cap_gib, ffmpeg=a.images_ffmpeg or None), router)
+        print(tagged("images", f"sd-server={a.images_server} card={a.images_card} models={folder} "
+                               f"localhost-port={a.images_port}"), flush=True)
     httpd = serve(router, host=a.host, port=a.port)
     here = url_host(a.host)
     # the one place the addresses and the APIs are printed: the server listens before the models are checked
@@ -720,6 +733,9 @@ def main() -> int:
                 replica.start_idle_unload(unloader=lambda idle_for=None, r=replica: router.unload(r, idle_for=idle_for))
                 replica.start_idle_sleep(announce=not shared_sleep, name=s.model if multi else None)
                 replica.on_loaded = announcer(replica, m)
+            if router.images is not None:
+                for replica in replicas:
+                    replica.release_gpu = router.images.release_gpu
             router.add_service(s, i, pool)
         services = list(router.services)
         if not services:
@@ -792,7 +808,7 @@ def main() -> int:
         if not rc:
             print("[server] stopping (Ctrl+C again to force)", flush=True)
         services = list(router.services)
-        closers = [router.stop, httpd.shutdown]
+        closers = [router.images.close if router.images is not None else None, router.stop, httpd.shutdown]
         for s in router.engines:
             closers += [getattr(s.engine, "close", None), s.vision.close if s.vision else None]
         for close in filter(None, closers):

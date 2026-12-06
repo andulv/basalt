@@ -636,6 +636,20 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--vision-exe", metavar="PATH",
                     help="custom path to the basalt-vision executable for a sidecar --vision (cpu or a GPU number); "
                          "default: basalt-vision beside the engine binary")
+
+    # Optional stable-diffusion.cpp image engine on the SAME GPU. Disabled unless --images-server is supplied.
+    ap.add_argument("--images-server", default="", metavar="EXE",
+                    help="path to stable-diffusion.cpp sd-server; enable POST /v1/images/generations (disabled by default)")
+    ap.add_argument("--images-models", default="", metavar="DIR",
+                    help="sd-server model directory with diffusion_models/, text_encoders/, vae/, loras/")
+    ap.add_argument("--images-card", type=int, default=0, metavar="N",
+                    help="nvidia-smi GPU index for sd-server, normally the same card as Basalt (default 0)")
+    ap.add_argument("--images-port", type=int, default=8099, metavar="PORT",
+                    help="private localhost port used by sd-server (default 8099)")
+    ap.add_argument("--images-ffmpeg", default="", metavar="EXE",
+                    help="optional ffmpeg path for video output (default ffmpeg on PATH)")
+    ap.add_argument("--images-cap-gib", type=int, default=40, metavar="GIB",
+                    help="Windows only: sd-server process memory limit; ignored on Linux")
     ap.add_argument("--image-url-host", action="append", default=[], metavar="HOST[:PORT]", type=image_url_host,
                     help="let requests from other machines name http(s) image URLs on exactly this host (repeatable; "
                          "without a port, 80 and 443). A name must resolve to public addresses; an IP address is "
