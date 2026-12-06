@@ -136,6 +136,7 @@ class ImagesConfig:
     cap_gib: int = 40                           # Windows: the hard cap of its working set, from its start
     log: str | None = None                      # its output; next to the engine's log by default
     ffmpeg: str | None = None                   # ffmpeg: a video job's AVI made MP4 for the page; video needs it
+    offload_to_cpu: bool = False                # stable-diffusion.cpp: save VRAM, at a speed cost
 
 
 @dataclass
@@ -702,6 +703,8 @@ class Images:
         head = list(self.cfg.server) if isinstance(self.cfg.server, (list, tuple)) else [self.cfg.server]
         args = head + ["--model-dir", self.cfg.models, "--listen-ip", "127.0.0.1",
                        "--listen-port", str(self.cfg.port), "-W", "1024", "-H", "1024"]
+        if self.cfg.offload_to_cpu:
+            args.append("--offload-to-cpu")
         log = self.cfg.log or os.path.join(os.path.dirname(os.path.abspath(self.cfg.models)), "sd-server.log")
         self.server_state = "starting"
         self.loaded_kind = None

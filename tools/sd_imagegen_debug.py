@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+# Running `python tools/sd_imagegen_debug.py` sets sys.path[0] to tools/.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from serve.images import Images, ImagesConfig, MODELS, check, sd_request_body
 
 
@@ -38,6 +40,8 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--port", type=int, default=8099)
     ap.add_argument("--card", type=int, default=0)
+    ap.add_argument("--offload-to-cpu", action="store_true",
+                    help="include --offload-to-cpu, matching Basalt --images-offload-to-cpu")
     ap.add_argument("--json", default="/tmp/basalt-sd-request.json")
     ap.add_argument("--send", action="store_true",
                     help="send to an already running sd-server and save PNG results")
@@ -69,6 +73,8 @@ def main():
 
     cmd = [args.sd_server, "--model-dir", args.models, "--listen-ip", "127.0.0.1",
            "--listen-port", str(args.port), "-W", "1024", "-H", "1024"]
+    if args.offload_to_cpu:
+        cmd.append("--offload-to-cpu")
     print("Manual sd-server command (start in another terminal):")
     print(f"CUDA_VISIBLE_DEVICES={args.card} " + shlex.join(cmd))
     print(f"\nExact request JSON: {output}")

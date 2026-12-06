@@ -634,6 +634,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="nvidia-smi GPU index for sd-server, normally the same card as Basalt (default 0)")
     ap.add_argument("--images-port", type=int, default=8099, metavar="PORT",
                     help="private localhost port used by sd-server (default 8099)")
+    ap.add_argument("--images-offload-to-cpu", action="store_true",
+                    help="pass --offload-to-cpu to stable-diffusion.cpp: reduce VRAM use on 16 GB GPUs")
     ap.add_argument("--images-ffmpeg", default="", metavar="EXE",
                     help="optional ffmpeg path for video output (default ffmpeg on PATH)")
     ap.add_argument("--images-cap-gib", type=int, default=40, metavar="GIB",
