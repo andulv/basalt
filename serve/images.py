@@ -325,6 +325,43 @@ def openai_params(req: dict) -> dict:
                   **({"negative_prompt": req["negative_prompt"]} if "negative_prompt" in req else {})})
 
 
+def sd_request_body(params: dict, available: dict, resolve_loras=None) -> tuple[dict, bool, dict]:
+    """Build the same sd-server JSON request for integrated and manual mode."""
+    p, files = params, available
+    model = MODELS[p["model"]]
+    video = model.get("kind") == "video"
+    slots = {k: v for k, v in files[p["model"]].items() if not k.startswith("@")}
+    body = {"prompt": p["prompt"], "width": p["width"], "height": p["height"], "seed": p["seed"],
+            "preview": PREVIEW_MODE, "preview_interval": 1, "output_format": "avi" if video else "png",
+            "model": {"recipe": model["recipe"], "models": slots}}
+    if video:                                    # one sequence: its frames, the model's frame rate, a start image
+        body.update(video_frames=p["frames"], fps=model["fps"])
+        if p.get("refs"):
+            body["init_image"] = p["refs"][0]
+    else:
+        body["batch_count"] = p["count"]
+    if files[p["model"]].get("@loras"):
+        if resolve_loras is None:
+            raise ImagesError("LoRA model needs a running sd-server to resolve LoRA identifiers")
+        body["lora"] = resolve_loras(files[p["model"]]["@loras"])
+    neg = p.get("negative_prompt") or model.get("negative_default")
+    if neg:
+        body["negative_prompt"] = neg
+    if p.get("refs") and not video:
+        body["ref_images"] = p["refs"]
+    sample = {}
+    send = model.get("send", True)                  # the Turbo keeps its recipe's own 8-step schedule
+    steps = p.get("steps", model["steps"] if send else None)
+    cfg = p.get("cfg", model["cfg"] if send else None)
+    if steps is not None:
+        sample["sample_steps"] = steps
+    if cfg is not None:
+        sample["guidance"] = {"txt_cfg": cfg}
+    if sample:
+        body["sample_params"] = sample
+    return model, video, body
+
+
 class Images:
     """sd-server as this server's second engine, and the jobs it runs."""
 
@@ -558,35 +595,7 @@ class Images:
 
     def _generate(self, job: Job) -> None:
         p, files = job.params, self.files()
-        model = MODELS[p["model"]]
-        video = model.get("kind") == "video"
-        slots = {k: v for k, v in files[p["model"]].items() if not k.startswith("@")}
-        body = {"prompt": p["prompt"], "width": p["width"], "height": p["height"], "seed": p["seed"],
-                "preview": PREVIEW_MODE, "preview_interval": 1, "output_format": "avi" if video else "png",
-                "model": {"recipe": model["recipe"], "models": slots}}
-        if video:                                    # one sequence: its frames, the model's frame rate, a start image
-            body.update(video_frames=p["frames"], fps=model["fps"])
-            if p.get("refs"):
-                body["init_image"] = p["refs"][0]
-        else:
-            body["batch_count"] = p["count"]
-        if files[p["model"]].get("@loras"):
-            body["lora"] = self._loras(files[p["model"]]["@loras"])
-        neg = p.get("negative_prompt") or model.get("negative_default")
-        if neg:
-            body["negative_prompt"] = neg
-        if p.get("refs") and not video:
-            body["ref_images"] = p["refs"]
-        sample = {}
-        send = model.get("send", True)                  # the Turbo keeps its recipe's own 8-step schedule
-        steps = p.get("steps", model["steps"] if send else None)
-        cfg = p.get("cfg", model["cfg"] if send else None)
-        if steps is not None:
-            sample["sample_steps"] = steps
-        if cfg is not None:
-            sample["guidance"] = {"txt_cfg": cfg}
-        if sample:
-            body["sample_params"] = sample
+        model, video, body = sd_request_body(p, files, self._loras)
         # (soir) what sd-server reads for this job: after a change of model it reads the other model's files (~17 GB for
         # the Turbo; 3 min 15 s from a hard disk, measured) under its "preparing" stage: shown, measured, as it goes
         read0, size = _read_bytes(self.proc), self._files_size(files[p["model"]])
