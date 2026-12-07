@@ -2,6 +2,7 @@
 // See the header.  The activation quantizers and the row dot products here are ggml's (src/kernels/cpu/ggml), so an
 // IQ expert computes what llama.cpp's CPU backend computes for it.
 #include "basalt/kernels/cpu/native_expert.hpp"
+#include "basalt/core/diag.hpp"
 #include "basalt/kernels/cpu/exl3_cpu.hpp"
 #include "basalt/kernels/cpu/expert.hpp"
 #include "basalt/kernels/cpu/iq_avx512.hpp"
@@ -456,8 +457,12 @@ void native_gu_rows(const NativeFmt& f, const uint8_t* blob, const void* const* 
         iq1s_512_gu_rows(blob, f.gu_row, f.up_off, n, sg, su, f.tail != 0, f.swiglu_limit, act, nt, ff, r0, r1);
         return;
     }
+    // Experimental IQ3_S single-token AVX-512 path. This must stay opt-in: upstream
+    // deliberately uses ggml's one-token dot until weight decoding can be amortized.
+    static const bool iq3s_exact_single = basalt::core::exp_flag("iq3s_exact_single", 0.0) != 0.0;
     const bool exact_gu_nt =
-        nt >= 2 || f.gu_type == GGML_TYPE_IQ1_M || f.gu_type == GGML_TYPE_IQ2_XXS || f.gu_type == GGML_TYPE_IQ2_XS;
+        nt >= 2 || f.gu_type == GGML_TYPE_IQ1_M || f.gu_type == GGML_TYPE_IQ2_XXS || f.gu_type == GGML_TYPE_IQ2_XS ||
+        (iq3s_exact_single && f.gu_type == GGML_TYPE_IQ3_S);
     if (avx512 && !soft && !f.gelu && iq_exact_512_supported(f.gu_type) && exact_gu_nt && iq1s_512_fits(n)) {
         iq_exact_512_gu_rows(f.gu_type, blob, f.gu_row, f.up_off, n, sg, su, f.tail != 0, f.swiglu_limit, act, nt, ff, r0, r1);
         return;
@@ -539,7 +544,9 @@ void native_down_rows(const NativeFmt& f, const uint8_t* blob, const void* const
     }
     // IQ1_M wins at nt == 1 (IQ1_S already took iq1s_512_rows above); the IQ2/IQ3 multi-token kernels only pay off
     // once weight decode is amortized across two or more tokens.
-    if (avx512 && !f.tail && iq_exact_512_supported(f.d_type) && (f.d_type == GGML_TYPE_IQ1_M || nt >= 2) &&
+    static const bool iq3s_exact_single = basalt::core::exp_flag("iq3s_exact_single", 0.0) != 0.0;
+    if (avx512 && !f.tail && iq_exact_512_supported(f.d_type) &&
+        (f.d_type == GGML_TYPE_IQ1_M || nt >= 2 || (iq3s_exact_single && f.d_type == GGML_TYPE_IQ3_S)) &&
         iq1s_512_fits(n)) {
         iq_exact_512_rows(f.d_type, blob + f.down_off, f.d_row, n, hq, nt, out, r0, r1);
         return;

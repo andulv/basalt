@@ -6,6 +6,7 @@
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_session.hpp"
+#include <algorithm>
 
 namespace basalt::models::qwen4exp::serve {
 
@@ -15,6 +16,9 @@ using basalt::model::Status;
 bool QfnEngine::solo_enter(int b, int64_t pos) {
     (void) pos;
     if (solo_off_ || bslot_ss.empty() || !stages.empty() || ((slots_running_ > 1 || read_others_) && !turns)) return false;
+    // Experimental negative control: compare solo CUDA graphs with the normal single-slot batch path.
+    // Do not disable solo when no batch path is available (true solo or turns mode).
+    if (!solo() && !turns && basalt::core::exp_flag("qfn_force_batch", 0.0) != 0.0) return false;
     std::string e;
     if (solo_bound_ != nullptr && solo_b_ == b) return true;
     if (!commit_settle(e) || !ver.wait_commit(e)) return false;
@@ -27,7 +31,8 @@ bool QfnEngine::solo_enter(int b, int64_t pos) {
     // recently used slot's set, pointed at it); a set takes device memory: with the elastic KV it comes out of the expert
     // cache, as a batch window's does
     if (!ver.has_solo_set(view)) {
-        constexpr int kSoloSets = 4;
+        // Experimental VRAM/graph-churn tradeoff; 4 is the upstream default.
+        const int kSoloSets = std::clamp((int) basalt::core::exp_flag("qfn_solo_sets", 4.0), 1, 4);
         const int sets = ver.solo_set_count();
         bool fresh = sets < kSoloSets;
         if (fresh) {

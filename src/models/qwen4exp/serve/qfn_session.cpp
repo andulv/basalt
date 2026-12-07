@@ -4,6 +4,7 @@
 #include "basalt/log.hpp"
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "qfn_session.hpp"
+#include <algorithm>
 #include <utility>
 
 namespace basalt::models::qwen4exp::serve {
@@ -44,7 +45,13 @@ int QfnSession::round_rows(int slots) const {
         return b > 0 && want >= 2 * b ? want / b * b : b;
     }
     const int dm = e_.ver.dm_rows() > 0 ? e_.ver.dm_rows() : basalt::kernels::kVerifyDmMaxT;
-    return std::min(batch_rows(), std::max(slots, dm));
+    const int base = std::min(batch_rows(), std::max(slots, dm));
+    // Experimental: allow more than one verifier group per round when CPU experts stream from RAM.
+    // The scheduler still splits each group at batch_rows(); defaults are unchanged with factor 1.
+    // Higher values may give each slot more speculative rows but can increase work and latency.
+    const int factor = std::clamp((int) basalt::core::exp_flag("qfn_round_mul", 1.0), 1, 4);
+    if (factor == 1 || slots < 2 || base <= 0) return base;
+    return std::max(base, std::min(slots * max_window(), base * factor));
 }
 
 // the batch windows' row counts captured at the start (QfnEngine::warm_batch_graphs): every count up to
