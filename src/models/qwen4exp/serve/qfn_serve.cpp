@@ -105,6 +105,12 @@ void QfnEngine::warm_host_planned_graphs() {
 }
 
 void QfnEngine::warm_batch_graphs() {
+    // RTX5060 experiment: measure startup/VRAM saved when graph capture is
+    // deferred to first use. Upstream prewarming remains the default.
+    if (basalt::core::exp_flag("qfn_warm_graphs", 1.0) == 0.0) {
+        basalt::log::info("basalt experiments", "qfn_warm_graphs=0: batch graph prewarm disabled");
+        return;
+    }
     warm_host_planned_graphs();
     if (solo() || turns || !ver.zero_doorbell() || ver.max_t() < 2 || o.window_graph_bytes <= 0) return;
     const auto t0 = Clock::now();
