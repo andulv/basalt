@@ -148,6 +148,12 @@ void QfnEngine::warm_batch_graphs() {
 }
 
 void QfnEngine::warm_prompt_path(QfnSession& s) {
+    // RTX5060 experiment: skip internal synthetic prompt reads at start and
+    // price the resulting first real prefill separately from warm steady-state.
+    if (basalt::core::exp_flag("qfn_warm_prompt", 1.0) == 0.0) {
+        basalt::log::info("basalt experiments", "qfn_warm_prompt=0: prompt path prewarm disabled");
+        return;
+    }
     if (solo() || turns || !stages.empty() || o.prefill_chunk <= 0 || kv_floor <= 0) return;
     const auto t0 = Clock::now();
     const std::vector<float> usage = drive.d.usage;   // the warm prompts' routing must not seed the first request's adaptation
