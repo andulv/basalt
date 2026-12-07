@@ -1,5 +1,6 @@
 // src/kernels/cpu/pool.cpp - the CPU expert pool.  Read pool.hpp first; it explains the protocol.
 #include "basalt/kernels/cpu/pool.hpp"
+#include "basalt/core/diag.hpp"
 #include "basalt/core/progress.hpp"
 #include "basalt/core/window_clock.hpp"
 #include "basalt/kernels/cpu/cpu_quota.hpp"
@@ -380,9 +381,13 @@ void ExpertPool::warm_work(void* ctx, int, int, const std::atomic<bool>& stop) {
 }
 
 int ExpertPool::part_row_tail(int part, int parts, int rows, int tail) {
+    // RTX5060 experiment: rebalance the short tail tasks against the main tasks.
+    // The default 4 preserves upstream's exact partition. All values cover all rows.
+    // Read the flag once rather than looking up a map in every hot-path partition.
+    static const int weight = (std::clamp)((int) basalt::core::exp_flag("cpu_tail_weight", 4.0), 1, 16);
     const int small = (std::min)(tail, parts / 2), big = parts - small;
-    const int64_t units = 4 * (int64_t) (std::min)(part, big) + (std::max)(0, part - big);
-    return (int) ((int64_t) rows * units / (4 * (int64_t) big + small));
+    const int64_t units = (int64_t) weight * (std::min)(part, big) + (std::max)(0, part - big);
+    return (int) ((int64_t) rows * units / ((int64_t) weight * big + small));
 }
 
 void ExpertPool::drain_groups(int id, uint32_t epoch) {
