@@ -228,7 +228,12 @@ int QfnEngine::serve() {
         basalt::log::error("basalt serve", "the qwen4exp adapter is not registered");
         return 1;
     }
-    warm_solo_graphs();
+    // RTX5060 experiment: separate first solo graph capture from model-load time.
+    if (basalt::core::exp_flag("qfn_warm_solo", 1.0) != 0.0) {
+        warm_solo_graphs();
+    } else {
+        basalt::log::info("basalt experiments", "qfn_warm_solo=0: solo graph prewarm disabled");
+    }
     warm_batch_graphs();
     warm_prompt_path(static_cast<QfnSession&>(*started.sessions[0]));
     if (o.diag_batch_check) {   // after the warm-up serving runs, so the check meets the engine as a request does
