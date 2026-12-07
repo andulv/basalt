@@ -737,6 +737,13 @@ bool Runtime::batch_round() {
             }
         } else if (slot_session(slots_in[0]).full_draft_windows()) {   // every slot its whole window, within the round's rows
             per_slot_cap = std::max(1, cap / std::max(1, total_act));
+            // RTX5060 experiment: test wider individual draft windows under contention.
+            // Existing batch_groups() still splits work into legal verifier groups.
+            // This deliberately changes fairness and may reduce aggregate throughput.
+            const int requested_slot_cap = (int) basalt::core::exp_flag("qfn_slot_cap", 0.0);
+            if (requested_slot_cap > 0 && total_act > 1)
+                per_slot_cap = std::clamp(requested_slot_cap, 1,
+                                         std::min(cap, slot_session(slots_in[0]).max_window()));
             for (int i = 0; i < n_local; ++i) {
                 slot_window_begin(slots_in[(size_t) i], wins[(size_t) i], per_slot_cap);
                 rows[(size_t) i] = wins[(size_t) i].T;
