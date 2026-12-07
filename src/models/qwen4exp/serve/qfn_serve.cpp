@@ -6,6 +6,7 @@
 #include "basalt/models/qwen4exp/shared_names.hpp"
 #include "../../../program/serve/session_engine.hpp"
 #include "qfn_session.hpp"
+#include <algorithm>
 
 namespace basalt::models::qwen4exp::serve {
 
@@ -53,6 +54,16 @@ int QfnEngine::init_slots() {
     solo_rule_on_ = basalt::core::exp_flag("mtp_rule", 0) != 0;
     solo_skip_on_ = solo_rule_on_ && basalt::core::exp_flag("mtp_skip", 0) != 0;
     solo_rule_.use_top1 = solo_rule_on_ && basalt::core::exp_flag("mtp_top1", 0) != 0;
+    // Log effective RTX5060 experiment options at load time. This prevents an invalid
+    // comparison if the CLI/router did not pass the requested --exp values through.
+    const int exp_round_mul = std::clamp((int) basalt::core::exp_flag("qfn_round_mul", 1.0), 1, 4);
+    const int exp_solo_sets = std::clamp((int) basalt::core::exp_flag("qfn_solo_sets", 4.0), 1, 4);
+    basalt::log::info("basalt experiments",
+                      "qfn_round_mul=%d qfn_force_batch=%d qfn_solo_sets=%d iq3s_exact_single=%d; "
+                      "cum_scale=%.2f mtp_rule=%d mtp_skip=%d mtp_top1=%d",
+                      exp_round_mul, basalt::core::exp_flag("qfn_force_batch", 0.0) != 0.0,
+                      exp_solo_sets, basalt::core::exp_flag("iq3s_exact_single", 0.0) != 0.0,
+                      basalt::core::exp_flag("cum_scale", 1.0), solo_rule_on_, solo_skip_on_, solo_rule_.use_top1);
     // adaptive tier rounds in the batch windows (routing counts from every row of every slot)
     batch_adapt = adapt_fast && !drive.d.usage.empty();
     ba_win = ba_swaps = ba_rounds = ba_swaps_l = ba_rounds_l = ba_h_l = ba_m_l = ba_noplace = 0;
