@@ -59,10 +59,16 @@ int QfnEngine::init_slots() {
     const int exp_round_mul = std::clamp((int) basalt::core::exp_flag("qfn_round_mul", 1.0), 1, 4);
     const int exp_solo_sets = std::clamp((int) basalt::core::exp_flag("qfn_solo_sets", 4.0), 1, 4);
     basalt::log::info("basalt experiments",
-                      "qfn_round_mul=%d qfn_force_batch=%d qfn_solo_sets=%d iq3s_exact_single=%d; "
+                      "qfn_round_mul=%d qfn_force_batch=%d qfn_solo_sets=%d iq3s_exact_single=%d "
+                      "cpu_tail_weight=%d qfn_slot_cap=%d qfn_warm_graphs=%d qfn_warm_prompt=%d qfn_warm_solo=%d; "
                       "cum_scale=%.2f mtp_rule=%d mtp_skip=%d mtp_top1=%d",
                       exp_round_mul, basalt::core::exp_flag("qfn_force_batch", 0.0) != 0.0,
                       exp_solo_sets, basalt::core::exp_flag("iq3s_exact_single", 0.0) != 0.0,
+                      std::clamp((int) basalt::core::exp_flag("cpu_tail_weight", 4.0), 1, 16),
+                      std::clamp((int) basalt::core::exp_flag("qfn_slot_cap", 0.0), 0, 64),
+                      basalt::core::exp_flag("qfn_warm_graphs", 1.0) != 0.0,
+                      basalt::core::exp_flag("qfn_warm_prompt", 1.0) != 0.0,
+                      basalt::core::exp_flag("qfn_warm_solo", 1.0) != 0.0,
                       basalt::core::exp_flag("cum_scale", 1.0), solo_rule_on_, solo_skip_on_, solo_rule_.use_top1);
     // adaptive tier rounds in the batch windows (routing counts from every row of every slot)
     batch_adapt = adapt_fast && !drive.d.usage.empty();
