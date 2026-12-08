@@ -1,6 +1,6 @@
 # Experimental stable-diffusion.cpp image generation (Lapilli port)
 
-**Status:** Backend implementation on `feature/lapilli-sd-imagegen`, not yet tested on the RTX 5060 Ti.
+**Status:** Backend implementation on `feature/lapilli-sd-imagegen`. The rebased branch passes CPU-only integration tests, and stable-diffusion.cpp was manually validated on the RTX 5060 Ti with an existing SD 1.5 checkpoint. The Basalt-integrated image route has not yet been run with real weights.
 This adds image generation to Basalt's existing HTTP server; it does **not** make the Qwen chat models generate image pixels.
 
 ## Scope
@@ -130,9 +130,24 @@ python -m unittest -v serve.tests.test_imagegen
 
 The tests check the exclusive router lease under multiple active batch turns, model unload/reload, exact Turbo JSON recipe and end-to-end `/v1/images/generations` response.
 
+## Manual RTX 5060 Ti validation (2026-12-08)
+
+The first manual model was the already-installed Stable Diffusion 1.5 checkpoint:
+
+```text
+/home/herder/ComfyUI/models/checkpoints/SD1.5/v1-5-pruned-emaonly.ckpt
+```
+
+`stable-diffusion.cpp` was built at `682da3a5331d58b9b2a42e5374cfef77227441b7` for CUDA `sm_120`, with `SD_SERVER_BUILD_FRONTEND=OFF`. A direct `sd-server` job at 512×512, Euler A, Karras, 20 steps, seed 42, completed successfully through the native `/sdcpp/v1/img_gen` API and returned a valid 512×512 PNG.
+
+- With `--offload-to-cpu`: 14.453 s job time; about 374 MiB GPU use; valid 415,415-byte PNG.
+- Without CPU offload: 14.232 s job time; about 3,098 MiB GPU use; valid 415,343-byte PNG.
+
+The model loaded and generated correctly. CPU offload did not materially reduce time for this 4 GB checkpoint and is unnecessary at 512×512 on the 16 GB card. The first test also used about 1.2 s text encoding, 9.9–10.1 s diffusion sampling, and 0.8 s VAE decode. The model is not in Basalt's current image catalog, so this validates the external backend first; integrated Basalt support would need one minimal SD 1.5 recipe rather than using the much larger Qwen-Image recipe.
+
 ## Known limitations and next steps
 
-- **Not yet validated with a real GPU or image weights.** The host operator should test sd-server directly first.
+- The **Basalt-integrated route** is still not validated with real GPU weights; the manual result above validates sd-server and this model only.
 - Basalt's normal request API remains enabled; image generation is opt-in.
 - Imagegen currently releases the chat model by **unloading**, which invalidates in-process KV. Existing conversation cache/replay behavior must be verified on the server.
 - No automatic fallback to Basalt sleep/wake yet. That is an optional second optimization, after memory and timing tests.
