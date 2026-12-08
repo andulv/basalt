@@ -132,6 +132,8 @@ The tests check the exclusive router lease under multiple active batch turns, mo
 
 ## Manual RTX 5060 Ti validation (2026-12-08)
 
+The full report is [imagegen-sd-server-rtx5060-validation.md](imagegen-sd-server-rtx5060-validation.md).
+
 The first manual model was the already-installed Stable Diffusion 1.5 checkpoint:
 
 ```text
