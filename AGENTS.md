@@ -1,16 +1,25 @@
-# AGENTS.md
+# AGENTS.md — experimental research branch
 
-Basalt is a local inference engine built for NVIDIA Blackwell (sm_120) on Linux and Windows x64. A model runs on one Blackwell GPU, optionally with more GPUs as peer expert tiers, and, for the mixture-of-experts models, system RAM holding the rest (a dense model runs fully on one GPU). The C++/CUDA engine is in `src/` and `include/`, each model's own code under `src/models/<model>`, and the Python server with an OpenAI- and Anthropic-compatible API is in `serve/`.
+Basalt is a local inference engine for NVIDIA Blackwell. Engine code is in `src/` and `include/`; model-specific code is in `src/models/<model>`; API serving is in `serve/`.
 
-## Rules
+## Research mission
 
-[CONTRIBUTING.md](CONTRIBUTING.md) is the project's rulebook and applies to agents in full: scope, platform and model layering, one fast path, what every change must include, benchmark hygiene, commits and docs. The rules below are only for agents.
+Find substantial improvements in local inference on our RTX 5060 Ti 16 GB, Xeon E-2378 and 96 GB RAM. Improve useful task completion, speed, latency, quality, resource use and capabilities. The [research lab](https://github.com/andulv/rtx5060-qwen) holds the current system, knowledge and optional research ideas.
 
-- **Design the end state first.** Before writing code, design the architecture properly and read similar code. If a model already implements the feature, reuse that logic or make it shared. Do not propose features or improvements before testing them and checking the architecture.
-- **Flag odd numbers.** Sanity-check every result before reporting it (size against speed, run-to-run spread, earlier numbers) and report anything odd with its suspected cause.
-- **Read before answering.** Check the code, docs and existing results before stating a fact about Basalt.
-- **Prevent duplicate PRs and require evidence.** Before proposing or opening a PR, check open issues and PRs for the same work. Don’t claim ABBA or KLD validation is complete unless the underlying run evidence is available, verifiable, and tied to the candidate and baseline revisions.
-- **No amends, no force-pushes.** Always make new commits.
-- **PR merges.** Use rebase and merge so commit messages keep their titles (prefer rebase and merge for larger commits; squash is fine for smaller commits).
-- **Don't push or publish anywhere** (GitHub, HF, any remote) without the user's approval.
-- **Don't write tools nobody asked for.**
+## Experimental work
+
+- Question existing assumptions and architecture. Study other engines, papers, kernels, model architectures and pack formats. Suggest promising ideas before testing them; label hypotheses as such.
+- Prefer substantial opportunities over repeated small tuning sweeps. Prototype cheaply. Hardware-specific code, temporary paths and runtime switches are acceptable here.
+- Combine compatible hypotheses if a shared build or test saves time. Split changes or add switches when this helps diagnosis, not to satisfy a process. Do not require a build or benchmark per commit.
+- Use the smallest informative test. Check relevant output correctness, and compare with a useful control if available. A failed experiment is useful evidence. Do not claim unmeasured gains or treat a noisy difference as proven.
+- Do not require comprehensive regression suites, parity/KLD matrices, production architecture or PR-quality documentation for exploratory changes. Do not use old benchmark plans as an assignment list.
+- Keep the stable production installation and upstream main intact. Do not disrupt active inference. Use experimental branches and separate test configurations.
+- Record concise findings in the research lab. Keep large raw logs local. [Current experimental switches](docs/experiments/rtx5060-20261208.md) are available for optional use, not a test queue.
+
+## Adoption and upstream contributions
+
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the upstream production and PR standard. Its architecture, portability, test and documentation requirements apply when preparing a change for adoption or upstream submission, not to exploratory prototypes on this branch. Select validation proportional to the risk for local adoption; satisfy upstream requirements for upstream PRs. Never present experimental code as validated without evidence.
+
+Preserve licenses and attribution. Do not amend or force-push shared history. Check for duplicate issues/PRs before submitting upstream work. Do not push or publish without user approval; do not publish private prompts, credentials or logs.
+
+The objective is discovery, not completion of a predefined test plan.
