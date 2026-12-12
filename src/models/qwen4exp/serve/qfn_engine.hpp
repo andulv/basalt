@@ -50,6 +50,7 @@
 #include "basalt/models/qwen4exp/kernels/mrope.hpp"
 #include "basalt/models/qwen4exp/decode/native_head.hpp"
 #include "basalt/models/qwen4exp/decode/verify.hpp"
+#include "basalt/models/qwen4exp/decode/expert_trace.hpp"
 #include "basalt/models/qwen4exp/decode/mtp.hpp"
 #include "basalt/models/qwen4exp/prefill/gemm.hpp"
 #include "basalt/models/qwen4exp/prefill/prefill.hpp"
@@ -291,6 +292,10 @@ private:
     std::map<int64_t, std::vector<ConvCheckpoint>> part_at{};   // position -> one part per stage
     std::vector<int64_t> part_next{};
     bool all_experts_resident{};
+    basalt::core::ExpertTrace expert_trace_;
+    int64_t trace_planned_round_{};
+    void trace_state(const char* reason);
+    void trace_swaps(const char* phase, bool ready);
     // --expert-profile-save: what the adaptive tier learned, kept across restarts (opt-in; off: `heat` stays empty
     // and nothing below runs).  It needs the adaptive tier's counts and the residency table.
     std::vector<double> heat{};

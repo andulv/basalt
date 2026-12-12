@@ -1,0 +1,53 @@
+# Flash-Next expert cache trace — 0.7.2
+
+Research-only branch based on the server's recorded upstream commit `c696074aa19b348df8efcdf2ce5da31f3a61293e`. See the [data request](https://github.com/andulv/rtx5060-qwen/blob/main/EXPERT-CACHE-DATA.md) and [existing bundle](https://github.com/andulv/rtx5060-qwen/tree/main/results/expert-cache-data-2026-12-12).
+
+## Purpose and limits
+
+Capture ordered target expert demands, actual CPU/VRAM/PCIe classifications, grouped row boundaries, host dispatch timing, cache residency/capacity changes, prompt usage seeds and adaptive swap phases. This permits offline research on a trace of the actual workload, not just a ranking or sampled hit rate.
+
+The first version supports the current 48-layer × 512-expert, top-10 Flash-Next, one GPU, one slot, adaptive host-planned path. It is opt-in. It starts after warmup and before requests. It adds no CUDA synchronization and changes no placement or inference policy. It writes buffered JSON Lines on the serving thread, not on CUDA copy workers. It can still affect timings. Do not use instrumented throughput as a production performance benchmark.
+
+It captures target verify/decode work including rows that are later rejected, not per-expert MTP-drafter work or ordered prefill routes. It records prefill histograms where the existing seed logic exposes them. In the current pack the MTP expert weights are already GPU-resident. The trace contains no prompts, token IDs, outputs, logits, tool arguments or weights.
+
+## Build and collect
+
+Use the normal separate Release build for `qwen4exp` and CUDA SM120. Do not overwrite the working installation. Verify compilation and use a single short normal request to check that the trace is valid and includes all 48 layers. If successful, capture a few normal local-agent turns. There is no benchmark matrix.
+
+Set the following **environment variables on the actual engine process**, or on the launcher/router if it inherits them into the child. Use an absolute new file path in a directory accessible only to the service account:
+
+```bash
+umask 077
+mkdir -p /srv/basalt/expert-traces
+export BASALT_EXPERT_TRACE=/srv/basalt/expert-traces/flash-next-01.jsonl
+export BASALT_EXPERT_TRACE_WINDOWS=1500
+```
+
+Run the separate test service with the current Flash-Next model/settings and no competing engine on the GPU. The environment switch is off when unset. Use an unused path for each engine start (exclusive create, no append or overwrite). The optional window count is 1–20000; default 1500. There is also a hard 128 MiB trace limit. The engine continues serving after the trace stops. Use a shorter limit (e.g. 16) for the first smoke capture. Look for `expert trace:` messages in the engine log. If the path is not supported or the file cannot be created, tracing stays off; check the message. Do not interrupt an active session merely to close a trace.
+
+The branch also includes `tools/expert_trace_summary.py` and a small CPU-only writer smoke test. Run the summary on the completed file. A capture is useful only when demand records contain the expected layer and row coverage, and the footer/sequence are intact. Incomplete or byte-limited windows must be excluded. If the engine stops before the capture limit, graceful exit writes a footer. Do not copy a file that is still being written. Compress completed traces, keep the raw capture local and transfer it only through an agreed private channel. Include the actual binary commit, pack SHA and effective config/startup log from the server. Keep the existing production config available for rollback.
+
+## Format (schema 1)
+
+All events have increasing `seq`, relative host monotonic `us` and current capture `window` (0 before the first window). Times are observational; host timestamps of phase boundaries are not exact GPU DMA timestamps. Expert pair index = layer × experts_per_layer + expert ID. The initial state and deltas are host residency, not a speculative prediction. A negative slot means nonresident. Slot sizes can vary. State events are snapshots at round/window and prompt boundaries, not every internal allocation or loan operation.
+
+| Event | Data |
+| --- | --- |
+| start | Geometry, per-layer expert blob bytes, per-slot sizes, effective initial prior ranks, sparse usage, adaptive cadence/swap/decay settings. |
+| state | Full initial pair-index-to-slot map, then deltas [pair index, slot], capacity, stage, protected expert indices, engine round and sampling reason. |
+| window_begin | Slot IDs, starting positions, row counts, engine round/stage. Slot IDs are not persistent request IDs. |
+| demand | One layer's row-major IDs and execution kind for all routed rows. Kind -1 CPU, 0 main VRAM, 1 PCIe/direct GPU work, 2 peer (not expected in scope). Negative ID means dropped route, not a demanded expert. CPU jobs and fetch-group counters; host plan/activation/job/pool milliseconds. A fetch-group count can be unavailable/zero on a device-planned tail; use kinds and geometry instead. |
+| window_end | Verify success, whether all expected layer callbacks were seen, row count and elapsed host time. |
+| kept | Rows actually retained by the decode policy per segment (not emitted-token count). |
+| prompt_chunk | Slot, position, number of rows and total tokens for a successful prompt chunk. |
+| prompt_seed | Aggregate per-expert histogram as [pair index, count], token count, whether seed was applied, sparse usage immediately after seeding. |
+| adapt_round | Engine round, base and effective saturated cap, planned count, unavailable RAM places and next saturation, decay. |
+| moves | Grouped adaptive moves, phases planned/evicted/ready (or published_unsettled if an alternate code path publishes before completion). Each row = [incoming pair, outgoing pair, slot, incoming bytes, outgoing copy bytes or 0 if no copy needed, status (-1 unknown, 0 failed, 1 published/usable)]. Planned and evicted are not actual H2D submission timestamps; ready is observed usability at the host scheduling boundary, not exact DMA completion time. Do not sum bytes across phases. |
+| usage_checkpoint | Sparse usage sampled before ranking every 128 adaptation rounds, for calibrating replay. |
+| end | Stop reason, attempted/complete window counts, whether a window was open. Missing footer means incomplete capture (I/O error or abrupt exit). |
+
+Use the actual per-window demands and state to calibrate a fixed-route simulator. Verify that recorded classifications and state agree; loan handling can produce CPU work even if a slot is nominally resident. Treat a state delta as authoritative at its observation boundary. The data are not a guarantee of exact counterfactual routing: placement can change numerical rounding and subsequent token choices. Do not infer throughput directly from hit rate.
+
+## Quick server handoff
+
+Return the first valid trace plus its summary and startup/config evidence. Record any missing layer callbacks, build problems or trace overhead. If the trace is useful, a second distinct normal session (different task or topic change) is valuable for held-out evaluation. No requirement to run multiple synthetic workloads.

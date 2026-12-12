@@ -302,8 +302,33 @@ void QfnEngine::xq_settle() {
     xq_unsettled = false;
 }
 
+void QfnEngine::trace_state(const char* reason) {
+    if (!expert_trace_.active()) return;
+    expert_trace_.state(reason, ba_win, xq_stage, xcache.slots(), xcache.bytes(),
+                        host_res, loan_return_.state.protected_experts);
+}
+
+void QfnEngine::trace_swaps(const char* phase, bool ready) {
+    if (!expert_trace_.active()) return;
+    const auto& lay = basalt::kernels::cpu::expert_layout();
+    std::vector<basalt::core::ExpertTrace::Move> m;
+    m.reserve(xq.size());
+    for (size_t i = 0; i < xq.size(); ++i) {
+        const XSwap& x = xq[i];
+        const int ok = ready ? (i >= xq_copy_ok.size() || xq_copy_ok[i] != 0 ? 1 : 0) : -1;
+        m.push_back({(int64_t) x.layer * g.n_expert + x.in, (int64_t) x.lout * g.n_expert + x.out,
+                     x.slot, (uint64_t) lay.blob_bytes(x.layer), x.xchg ? (uint64_t) lay.blob_bytes(x.lout) : 0u, ok});
+    }
+    expert_trace_.moves(phase, trace_planned_round_, ba_win, m);
+}
+
 bool QfnEngine::xq_round() {
     xq_settle();
+    if (expert_trace_.active()) {
+        trace_planned_round_ = ba_win;
+        trace_state("before_adapt");
+        if (ba_rounds % 128 == 0) expert_trace_.usage_checkpoint(ba_win, drive.d.usage);
+    }
     const bool timing = basalt::core::diagnostics().decode_timing;
     // The base share goes first, then the peer, then the extra swaps of a saturated round.
     const size_t base = (size_t) o.adapt_swaps;
@@ -406,6 +431,10 @@ bool QfnEngine::xq_round() {
                                (size_t) swaps[i].layer * g.n_expert + swaps[i].in)) continue;
         if (!plan(swaps[i])) { rollback_xq(); return false; }
     }
+    if (expert_trace_.active()) {
+        expert_trace_.round(ba_win, base, cap, xq.size(), n_noplace, xq_saturated, fast_decay);
+        if (!xq.empty()) trace_swaps("planned", false);
+    }
     xq_swapped += (int64_t) xq.size();
     xq_noplace += (int64_t) n_noplace;
     if (!xq.empty()) {
@@ -442,6 +471,7 @@ bool QfnEngine::xq_advance(bool wait) {
             }
             host_res[(size_t) x.lout * g.n_expert + x.out] = basalt::core::kNotResident;
         }
+        if (expert_trace_.active()) trace_swaps("evicted", false);
         {   // the residency uploads go ahead of the incoming copies in the copy queue
             std::string perr;
             if (!ver.dm_presync(perr)) basalt::log::warn("basalt serve", "%s", perr.c_str());
@@ -567,6 +597,7 @@ bool QfnEngine::xq_advance(bool wait) {
         if (!peer.reassign(x.layer, x.in, x.lout, x.out, srcp->blob(x.lout, x.out), perr))
             basalt::log::warn("basalt serve", "%s", perr.c_str());
     }
+    if (expert_trace_.active()) trace_swaps(nowait ? "published_unsettled" : "ready", true);
     xq.clear();
     xq_copy_ok.clear();
     xq_word_failed = false;

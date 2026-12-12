@@ -56,6 +56,7 @@ bool QfnEngine::round_begin(int running, std::string& e) {
     slots_running_ = running;
     kv_keep_routed = running > 1;   // a fit while slots decode keeps their routed experts
     room_take();
+    if (expert_trace_.active()) trace_state("round_before");
     using Host = basalt::core::DecodeHostTiming;
     Host::mark(-1);
     apply_pending(o.reproducible);   // --reproducible: swaps take their next phase at each round
@@ -223,7 +224,13 @@ bool QfnEngine::slot_windows(QfnSession* const* ss, const basalt::model::DecodeR
     drive.d.failed = false;
     if (!finish_loan_return(!ver.loan_cpu_misses(R), e)) return false;
     const Clock::time_point w0 = Clock::now();
-    if (!ver.run_slot_segs(slots, lens, n, tok, pos, win_pool_fn, win_pool_user, win_out, e) || drive.d.failed) {
+    if (expert_trace_.active()) {
+        trace_state("before_window");
+        expert_trace_.begin_window(ba_win, xq_stage, n, slots, lens, pos);
+    }
+    const bool ran = ver.run_slot_segs(slots, lens, n, tok, pos, win_pool_fn, win_pool_user, win_out, e);
+    if (expert_trace_.active()) expert_trace_.end_window(ran && !drive.d.failed);
+    if (!ran || drive.d.failed) {
         if (drive.d.failed && drive.d.fail) e = drive.d.fail;
         return false;
     }
