@@ -287,7 +287,7 @@ bool QfnEngine::adapt() {
             return false;
         }
     }
-    for (float& v : drive.d.usage) v *= o.adapt_decay;
+    decay_adapt_usage(drive.d.usage, (size_t) g.n_expert, o.adapt_decay, adapt_decay_by_layer_);
     return true;
 }
 
@@ -441,7 +441,7 @@ bool QfnEngine::xq_round() {
         cudaEventRecord(adapt_ev, adapt_stream);
         xq_stage = 1;
     }
-    for (float& v : drive.d.usage) v *= fast_decay;
+    decay_adapt_usage(drive.d.usage, (size_t) g.n_expert, fast_decay, adapt_decay_by_layer_);
     return true;
 }
 
@@ -672,19 +672,35 @@ int QfnEngine::init_tiers() {
         xq_across = basalt::kernels::cpu::expert_layout().blob_bytes(l) == basalt::kernels::cpu::expert_layout().blob_bytes(0);
 
     // Research knobs are intentionally limited to the measured Flash-Next path.
-    if (const char* margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN")) {
+    const char* margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN");
+    const char* layer_decay = std::getenv("BASALT_ADAPT_DECAY_BY_LAYER");
+    if (margin || layer_decay) {
         if (!o.serve || g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
             std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
             ver.zero_doorbell() || xq_across || drive.d.usage.empty() || o.adapt_every <= 0 || o.adapt_swaps <= 0) {
-            basalt::log::error("basalt serve", "BASALT_ADAPT_PROMOTION_MARGIN requires single-slot, single-GPU, "
+            basalt::log::error("basalt serve", "adaptive experiment requires single-slot, single-GPU, "
                                "host-planned Flash-Next with per-layer adaptive ranking");
             return 1;
         }
+    }
+    if (margin) {
         if (!parse_adapt_scalar(margin, 0.0f, 1000000.0f, adapt_promotion_margin_)) {
             basalt::log::error("basalt serve", "invalid BASALT_ADAPT_PROMOTION_MARGIN (expected 0..1000000)");
             return 1;
         }
         basalt::log::info("basalt serve", "adaptive experiment: promotion margin %.9g", (double) adapt_promotion_margin_);
+    }
+
+    if (layer_decay) {
+        if (!parse_adapt_layers(layer_decay, (size_t) g.n_layers, -1.0f, 0.0f, 1.0f,
+                                adapt_decay_by_layer_)) {
+            basalt::log::error("basalt serve", "invalid BASALT_ADAPT_DECAY_BY_LAYER (expected layer:factor pairs, 0..1)");
+            return 1;
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: decay by layer %s (default %.9g)",
+                          layer_decay, (double) fast_decay);
+        if (!o.expert_profile_save.empty())
+            basalt::log::warn("basalt serve", "layer-dependent decay changes learned profile heat; use a separate profile");
     }
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots

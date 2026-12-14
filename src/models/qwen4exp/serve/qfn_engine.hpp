@@ -323,6 +323,7 @@ private:
     std::vector<uint8_t> xq_taken_;
     bool adapt_fast{};
     float fast_decay{};
+    std::vector<float> adapt_decay_by_layer_;
     struct XSwap { int32_t layer, in, out, lout, slot; uint64_t off; bool xchg, promo, p2p; };
     bool peer_excl{};
     bool xq_across{};

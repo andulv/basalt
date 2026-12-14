@@ -68,6 +68,15 @@ public:
     template<class T>
     static std::string array(const std::vector<T>& v) { return array(v.data(), v.size()); }
 
+    static std::string float_array(const std::vector<float>& v) {
+        std::string s = "[";
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i) s += ',';
+            s += num(v[i]);
+        }
+        return s + ']';
+    }
+
     static std::string counts(const std::vector<float>& v) {
         std::string s = "[";
         bool comma = false;
@@ -84,7 +93,8 @@ public:
     void start(int64_t layers, int64_t experts, int64_t top_k,
                const std::vector<uint64_t>& layer_bytes, const std::vector<uint64_t>& slot_bytes,
                const std::vector<int32_t>& rank, const std::vector<float>& usage,
-               int every, int swaps, double decay, bool across, double promotion_margin = 1.5) {
+               int every, int swaps, double decay, bool across, double promotion_margin = 1.5,
+               const std::vector<float>& decay_by_layer = {}) {
         if (!active()) return;
         layers_ = layers;
         event("start", "\"schema\":1,\"layers\":" + std::to_string(layers) +
@@ -94,6 +104,7 @@ public:
               ",\"adapt_every\":" + std::to_string(every) + ",\"adapt_swaps\":" + std::to_string(swaps) +
               ",\"adapt_decay\":" + num(decay) + ",\"across_layers\":" + (across ? "true" : "false") +
               ",\"promotion_margin\":" + num(promotion_margin) +
+              ",\"adapt_decay_by_layer\":" + float_array(decay_by_layer) +
               ",\"max_windows\":" + std::to_string(limit_));
         flush();
     }

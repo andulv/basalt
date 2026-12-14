@@ -244,6 +244,23 @@ int main() {
         ranker.by_layer(f.input(), 0.0f, 1, 1, swaps, 3.0f);
         if (swaps.size() != 1) return 1;
     }
+    {
+        using basalt::models::qwen4exp::serve::parse_adapt_layers;
+        using basalt::models::qwen4exp::serve::decay_adapt_usage;
+        using basalt::models::qwen4exp::serve::effective_adapt_layers;
+        std::vector<float> layers;
+        if (!parse_adapt_layers("0:0.5,2:1", 3, -1.0f, 0.0f, 1.0f, layers) ||
+            layers != std::vector<float>{0.5f, -1.0f, 1.0f}) return 1;
+        for (const char* invalid : {"", "0:0.5,", "0:0.5,0:0.7", "3:0.5", "-1:0.5",
+                                    "1:nan", "1:1.1", "1:-0.1", "1", "1:0.8junk", ":0.9"})
+            if (parse_adapt_layers(invalid, 3, -1.0f, 0.0f, 1.0f, layers)) return 1;
+        std::vector<float> usage(6, 4.0f);
+        decay_adapt_usage(usage, 2, 0.25f, layers);
+        if (usage != std::vector<float>{2, 2, 1, 1, 4, 4}) return 1;
+        if (effective_adapt_layers(layers, 0.25f) != std::vector<float>{0.5f, 0.25f, 1.0f}) return 1;
+        decay_adapt_usage(usage, 2, 0.5f);
+        if (usage != std::vector<float>{1, 1, 0.5f, 0.5f, 2, 2}) return 1;
+    }
     Comparison compare;
     if (!compare.check(Fixture(0, 0), "empty geometry", 96)) return 1;
     Fixture ties(kLayers, kExperts);

@@ -292,7 +292,7 @@ int QfnEngine::serve() {
             }
             expert_trace_.start(g.n_layers, g.n_expert, g.n_expert_used, layer_bytes, slot_bytes,
                                 prof_rank, drive.d.usage, o.adapt_every, o.adapt_swaps, fast_decay, xq_across,
-                                adapt_promotion_margin_);
+                                adapt_promotion_margin_, effective_adapt_layers(adapt_decay_by_layer_, fast_decay));
             trace_state("start");
             drive.d.research_trace = &expert_trace_;
         }

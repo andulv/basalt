@@ -69,3 +69,16 @@ export BASALT_ADAPT_PROMOTION_MARGIN=4.0
 ```
 
 Set only one value per run. Keep the model, starting profile, context, MTP, CPU settings and workload constant. Disable route tracing for throughput comparisons. Record task completion time, decode rate, hit rate and adaptive copies. Trace-enabled comparisons are for policy measurements, not clean speed benchmarks.
+
+
+## Adaptive policy experiment: decay by layer
+
+Set `BASALT_ADAPT_DECAY_BY_LAYER` to a comma-separated list of zero-based `layer:factor` pairs. Valid factors are finite numbers from 0 to 1 inclusive. Layer IDs must be in 0..47, without duplicates. Unspecified layers retain the effective global `adapt-decay` value. If the variable is absent, the original scalar loop applies. The same engine restrictions as for the promotion margin apply.
+
+```sh
+# Example only; not a recommended layer selection.
+export BASALT_ADAPT_DECAY_BY_LAYER=0:0.95,12:0.99,47:0.90
+unset BASALT_ADAPT_DECAY_BY_LAYER  # restore scalar decay
+```
+
+The override changes only usage-count decay at the end of each adaptation round, not prompt seeding. The trace start event records the full effective `adapt_decay_by_layer` vector when enabled (empty means use the scalar `adapt_decay`). The round-level scalar is the fallback. A learned profile's heat depends on the decay factors; disable profile saving or use a separate output file for these runs. Use a common initial profile. Do not compare heterogeneous-decay heat directly across layers.
