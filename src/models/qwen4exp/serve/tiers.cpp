@@ -185,6 +185,9 @@ SwapRankInput QfnEngine::rank_input() {
 
 bool QfnEngine::rank_swaps(const SwapRankInput& input, bool across, size_t base, size_t cap, size_t saturation,
                            std::vector<Swap>& swaps) {
+    if (!adapt_global_layer_bytes_.empty())
+        return swap_ranker_.by_size(input, adapt_global_layer_bytes_, cap, saturation, swaps,
+                                    adapt_promotion_margin_);
     if (across) return swap_ranker_.across(input, base, cap, saturation, swaps);
     return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps, adapt_promotion_margin_,
                                  adapt_promotion_margin_by_layer_);
@@ -210,7 +213,9 @@ bool QfnEngine::adapt() {
     const bool timing = basalt::core::diagnostics().decode_timing;
     if (!pending.empty()) return true;   // the previous swaps are still in flight
     const size_t cap = (size_t) o.adapt_swaps;
-    rank_swaps(rank_input(), false, cap, cap, 0, ranked_swaps_);
+    // The plain multi-GPU path only supports same-layer swaps.
+    swap_ranker_.by_layer(rank_input(), promote_load, cap, 0, ranked_swaps_,
+                          adapt_promotion_margin_, adapt_promotion_margin_by_layer_);
     auto& swaps = ranked_swaps_;
     std::vector<int> staged_on;   // the devices whose adapt streams hold copies back (-1: CUDA0)
     const auto copy_back = [&](int32_t layer, int32_t slot, uint8_t* dst) -> bool {
@@ -372,6 +377,13 @@ bool QfnEngine::xq_round() {
         }
         const int32_t slot = host_res[(size_t) s.lout * g.n_expert + s.out];
         if (slot < 0) return true;
+        if (!adapt_global_layer_bytes_.empty() &&
+            (slot >= xcache.slots() || lay.blob_bytes(s.layer) != lay.blob_bytes(s.lout) ||
+             (uint64_t) (xcache.bytes_of((int64_t) slot + 1) - xcache.bytes_of(slot)) <
+                 (uint64_t) lay.blob_bytes(s.layer))) {
+            basalt::log::error("basalt serve", "global allocation: incompatible expert slot %d", (int) slot);
+            return false;
+        }
         const bool xchg = src.complement_ready() && (p2p || src.has_resident(s.layer, s.in)) &&
                           !src.has_resident(s.lout, s.out);
         uint64_t off = 0;
@@ -676,7 +688,12 @@ int QfnEngine::init_tiers() {
     const char* margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN");
     const char* layer_decay = std::getenv("BASALT_ADAPT_DECAY_BY_LAYER");
     const char* layer_margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER");
-    if (margin || layer_decay || layer_margin) {
+    const char* global = std::getenv("BASALT_ADAPT_GLOBAL_ALLOCATION");
+    if (global && std::string_view(global) != "1") {
+        basalt::log::error("basalt serve", "invalid BASALT_ADAPT_GLOBAL_ALLOCATION (expected 1 or unset)");
+        return 1;
+    }
+    if (margin || layer_decay || layer_margin || global) {
         if (!o.serve || g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
             std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
             ver.zero_doorbell() || xq_across || drive.d.usage.empty() || o.adapt_every <= 0 || o.adapt_swaps <= 0) {
@@ -714,6 +731,27 @@ int QfnEngine::init_tiers() {
         }
         basalt::log::info("basalt serve", "adaptive experiment: promotion margin by layer %s (default %.9g)",
                           layer_margin, (double) adapt_promotion_margin_);
+    }
+
+    if (global) {
+        if (layer_decay || layer_margin || !xcache.valid() || xcache.per_layer_admission() || profile.empty()) {
+            basalt::log::error("basalt serve", "global allocation needs a shared profile cache and uniform heat settings");
+            return 1;
+        }
+        const auto& lay = basalt::kernels::cpu::expert_layout();
+        for (int64_t l = 0; l < g.n_layers; ++l)
+            adapt_global_layer_bytes_.push_back((uint64_t) lay.blob_bytes(l));
+        for (size_t i = 0; i < host_res.size(); ++i) {
+            const int32_t slot = host_res[i];
+            if (slot < 0) continue;
+            if (slot >= xcache.slots() ||
+                (uint64_t) (xcache.bytes_of((int64_t) slot + 1) - xcache.bytes_of(slot)) <
+                    adapt_global_layer_bytes_[i / (size_t) g.n_expert]) {
+                basalt::log::error("basalt serve", "global allocation: invalid initial expert slot");
+                return 1;
+            }
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: global allocation within equal-size blob classes");
     }
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots

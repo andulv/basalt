@@ -104,3 +104,38 @@ The trace start event records the effective `promotion_margin_by_layer` vector w
 2. Compare global margin 1.5, 3.0 and 4.0 with global decay 0.98; keep the initial profile and workload the same. For throughput runs leave `BASALT_EXPERT_TRACE` unset.
 3. Run one short trace with each per-layer override enabled separately. Verify the 48-value effective vector in the start event. Verify that all unset layers inherit the scalar.
 4. Do not interpret arbitrary example layer selections as optimized policies. Select real candidates from separate offline traces; compare task time and quality, GPU/group hit rates and adaptive bytes. Record the exact commit and all effective settings.
+
+## Adaptive policy experiment: global allocation within size classes
+
+This is the first runtime approximation of the offline global byte-budget experiment. Enable it with
+`BASALT_ADAPT_GLOBAL_ALLOCATION=1`. Unset the variable for the original policy. Use the existing single-GPU,
+single-slot, host-planned Flash-Next configuration with a shared, profile-filled cache.
+
+The physical slot sizes and RAM spare sizes remain fixed. Any layer may acquire a slot from a different layer
+with exactly the same expert blob size. Each adaptation round pairs the hottest eligible nonresident experts
+with the coldest unprotected residents in each size class, then ranks the pairs by heat gain per byte.
+The original minimum candidate usage (2), global promotion margin, swap cap, saturation boost, prompt seeding,
+RAM eviction and asynchronous refill phases remain in force. Equal heat does not trigger a swap.
+Per-layer decay and margin overrides cannot be combined with this experiment.
+
+The trace start record adds `global_allocation_by_size`. The existing move records include both expert layers
+and bytes, so no new move schema is needed. This does not implement unrestricted allocation between different
+blob sizes: that needs a different GPU slot allocator and RAM complement allocator. The simulated global
+hit rates are not predictions for this restricted runtime policy.
+
+### Test procedure
+
+1. Build the separate branch and run the CPU-only `tier_rank_test` target.
+2. Run a short request with the flag unset. Run it again with the flag set. Confirm normal responses, no
+   incompatible slot errors and no RAM-spare errors.
+3. Capture a short trace with the flag set. Confirm that some successful moves change layer, each preserves
+   the blob size, the slot has sufficient capacity, no two resident experts own one slot, and the total bytes
+   and per-size-class slot counts do not change except for ordinary loan/resize operations.
+4. Compare the flag unset/set at the same `adapt-every`, `adapt-swaps`, margin and `adapt-decay` (start with
+   0.98). Use cadence 8, 32 and 128 in separate runs only if useful; the runtime pipeline needs multiple
+   windows to complete copies, and changing cadence also changes the effective heat half-life.
+5. Disable tracing for throughput tests. Use ABBA ordering, identical model and starting profile, KV settings,
+   prompt workloads and GPU power limit. Record wall time, decode window ms, row/group hits, H2D/D2H bytes,
+   cross-layer moves, RAM spare misses and output-quality checks. Do not save over the initial expert profile.
+
+No GPU build, parity or performance results are established by this patch.

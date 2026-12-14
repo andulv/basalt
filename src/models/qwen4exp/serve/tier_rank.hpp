@@ -162,7 +162,58 @@ public:
         return saturated;
     }
 
+    // A fixed-size GPU slot and its RAM counterpart can trade only equal-size blobs.
+    // Select the best causal heat gains across layers within each size class, then
+    // spend the shared swap cap on the largest gains per byte.
+    bool by_size(const SwapRankInput& input, std::span<const uint64_t> layer_bytes,
+                 size_t cap, size_t saturation, std::vector<Swap>& swaps,
+                 float promotion_margin = kAdaptPromotionMargin) {
+        swaps.clear();
+        if (layer_bytes.size() != (size_t) input.layers || !input.peer.empty()) return false;
+        sizes_.assign(layer_bytes.begin(), layer_bytes.end());
+        std::sort(sizes_.begin(), sizes_.end());
+        sizes_.erase(std::unique(sizes_.begin(), sizes_.end()), sizes_.end());
+        if (sizes_.empty() || sizes_.front() == 0) return false;
+        const size_t limit = std::max(cap, saturation);
+        size_t eligible = 0;
+        for (uint64_t bytes : sizes_) {
+            cand_.clear();
+            vict_.clear();
+            for (int32_t l = 0; l < input.layers; ++l) {
+                if (layer_bytes[(size_t) l] != bytes) continue;
+                const size_t off = (size_t) l * input.experts;
+                for (int32_t e = 0; e < input.experts; ++e) {
+                    const size_t i = off + e;
+                    if (input.reserved(i)) continue;
+                    const float u = input.usage[i];
+                    // With equal heat keep residents, then prefer the lower pair ID.
+                    if (input.res[i] >= 0) vict_.push_back({u, 0, l, e});
+                    else if (u >= 2.0f) cand_.push_back({u, 0, l, e});
+                }
+            }
+            const size_t pairs = std::min({cand_.size(), vict_.size(), limit});
+            sort_prefix(cand_, pairs, better);
+            sort_prefix(vict_, pairs, worse);
+            for (size_t i = 0; i < pairs; ++i) {
+                const Entry& c = cand_[i];
+                const Entry& v = vict_[i];
+                if (c.usage <= v.usage || c.usage < v.usage + promotion_margin) break;
+                ++eligible;
+                swaps.push_back({c.usage - v.usage, c.layer, c.expert, v.expert, v.layer});
+            }
+        }
+        std::sort(swaps.begin(), swaps.end(), [&](const Swap& a, const Swap& b) {
+            const double ga = (double) a.gain / layer_bytes[(size_t) a.layer];
+            const double gb = (double) b.gain / layer_bytes[(size_t) b.layer];
+            if (ga != gb) return ga > gb;
+            return std::tie(a.layer, a.in, a.lout, a.out) < std::tie(b.layer, b.in, b.lout, b.out);
+        });
+        if (swaps.size() > cap) swaps.resize(cap);
+        return eligible >= saturation;
+    }
+
 private:
+    std::vector<uint64_t> sizes_;
     struct Entry { float usage; int32_t rank, layer, expert; };
     std::vector<Entry> cand_, vict_, once_;
     std::vector<std::pair<float, int32_t>> layer_cand_, layer_vict_;

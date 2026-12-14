@@ -95,7 +95,7 @@ public:
                const std::vector<int32_t>& rank, const std::vector<float>& usage,
                int every, int swaps, double decay, bool across, double promotion_margin = 1.5,
                const std::vector<float>& decay_by_layer = {},
-               const std::vector<float>& promotion_margin_by_layer = {}) {
+               const std::vector<float>& promotion_margin_by_layer = {}, bool global_by_size = false) {
         if (!active()) return;
         layers_ = layers;
         event("start", "\"schema\":1,\"layers\":" + std::to_string(layers) +
@@ -104,6 +104,7 @@ public:
               ",\"prior_rank\":" + array(rank) + ",\"usage\":" + counts(usage) +
               ",\"adapt_every\":" + std::to_string(every) + ",\"adapt_swaps\":" + std::to_string(swaps) +
               ",\"adapt_decay\":" + num(decay) + ",\"across_layers\":" + (across ? "true" : "false") +
+              ",\"global_allocation_by_size\":" + (global_by_size ? "true" : "false") +
               ",\"promotion_margin\":" + num(promotion_margin) +
               ",\"adapt_decay_by_layer\":" + float_array(decay_by_layer) +
               ",\"promotion_margin_by_layer\":" + float_array(promotion_margin_by_layer) +

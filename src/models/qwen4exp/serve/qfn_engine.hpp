@@ -314,6 +314,8 @@ private:
     std::vector<int32_t> prof_rank{};
     float adapt_promotion_margin_ = kAdaptPromotionMargin;
     std::vector<float> adapt_promotion_margin_by_layer_;
+    // Nonempty only for the opt-in size-compatible global allocation experiment.
+    std::vector<uint64_t> adapt_global_layer_bytes_;
     SwapRanker swap_ranker_;
     std::vector<Swap> ranked_swaps_;
     // the next round's ranking, made while the lone slot's drafts run, with what it read and its arguments

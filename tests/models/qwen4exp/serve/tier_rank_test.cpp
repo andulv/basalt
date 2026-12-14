@@ -283,6 +283,44 @@ int main() {
         ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f, margins);
         if (swaps.size() != 1 || swaps[0].layer != 0) return 1;
     }
+    {
+        Fixture f(4, 3);
+        const std::vector<uint64_t> sizes{100, 100, 200, 200};
+        f.res = {0, 1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1};
+        f.usage = {1, 3, 0, 2, 15, 14, 1, 50, 0, 2, 20, 0};
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        // Size-class 200 wins the first transfer (49/200 > 14/100).
+        if (!ranker.by_size(f.input(), sizes, 1, 3, swaps) || swaps.size() != 1 ||
+            swaps[0].layer != 2 || swaps[0].in != 1 || swaps[0].lout != 2 || swaps[0].out != 0) return 1;
+        ranker.by_size(f.input(), sizes, 4, 4, swaps);
+        if (swaps.size() != 4) return 1;
+        auto res = f.res;
+        for (const Swap& s : swaps) {
+            const size_t in = (size_t) s.layer * f.experts + s.in;
+            const size_t out = (size_t) s.lout * f.experts + s.out;
+            if (sizes[s.layer] != sizes[s.lout] || res[in] >= 0 || res[out] < 0) return 1;
+            res[in] = res[out];
+            res[out] = -1;
+        }
+        // Both of the small class's promotions are into layer 1; layer 0 loses one slot.
+        if (res[4] < 0 || res[5] < 0 || res[0] >= 0) return 1;
+        f.protected_experts.assign(f.res.size(), 0);
+        f.protected_experts[0] = f.protected_experts[4] = 1;
+        ranker.by_size(f.input(), sizes, 8, 8, swaps);
+        for (const Swap& s : swaps)
+            if ((s.layer == 1 && s.in == 1) || (s.lout == 0 && s.out == 0)) return 1;
+        ranker.by_size(f.input(), sizes, 8, 8, swaps, 100.0f);
+        if (!swaps.empty()) return 1;
+        f.protected_experts.clear();
+        std::fill(f.usage.begin(), f.usage.end(), 10.0f);
+        ranker.by_size(f.input(), sizes, 8, 8, swaps, 0.0f);
+        if (!swaps.empty()) return 1;  // equal heat must not cause traffic
+        f.usage[4] = f.usage[5] = 20.0f;
+        ranker.by_size(f.input(), sizes, 1, 2, swaps, 0.0f);
+        if (swaps.size() != 1 || swaps[0].layer != 1 || swaps[0].in != 1 ||
+            swaps[0].lout != 1 || swaps[0].out != 0) return 1;
+    }
     Comparison compare;
     if (!compare.check(Fixture(0, 0), "empty geometry", 96)) return 1;
     Fixture ties(kLayers, kExperts);
