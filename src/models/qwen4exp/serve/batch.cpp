@@ -79,6 +79,7 @@ bool Engine::round_begin(int running, std::string& e) {
         if (!pipe_give_back(ge) && !ge.empty()) basalt::log::warn("basalt serve", "pipe batch: chain B keeps its VRAM (%s)", ge.c_str());
     }
     room_take();
+    if (expert_trace_.active()) trace_state("round_before");
     using Host = basalt::core::DecodeHostTiming;
     Host::mark(-1);
     apply_pending(o.reproducible);   // --reproducible: swaps take their next phase at each round
@@ -293,7 +294,12 @@ bool Engine::slot_windows_s0(Session* const* ss, const basalt::model::DecodeRequ
     w.n = n;
     w.R = R;
     w.w0 = Clock::now();
+    if (expert_trace_.active()) {
+        trace_state("before_window");
+        expert_trace_.begin_window(ba_win, xq_stage, n, slots, lens, pos);
+    }
     if (!ch.v0->run_slot_segs_one(slots, lens, n, tok, pos, win_pool_fn, w.chain != 0 ? (void*) &split_drive_b : win_pool_user, ch.out, e)) {
+        if (expert_trace_.active()) expert_trace_.end_window(false);
         if ((!w.piped || !ch.v0->zero_doorbell()) && drive.d.failed && drive.d.fail) e = drive.d.fail;
         return false;
     }
@@ -310,6 +316,7 @@ bool Engine::slot_windows_s1(WinArgs& w, std::string& e) {
         v = nx;
     }
     const bool rang = !w.piped || !(ch.v0->zero_doorbell() && ch.v1->zero_doorbell());   // a piped window that rang the host
+    if (expert_trace_.active()) expert_trace_.end_window(ok && !(rang && drive.d.failed));
     if (!ok || (rang && drive.d.failed)) {
         if (rang && drive.d.failed && drive.d.fail) e = drive.d.fail;
         return false;

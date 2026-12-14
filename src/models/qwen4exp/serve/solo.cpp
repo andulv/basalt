@@ -197,7 +197,14 @@ Result Engine::solo_window(int b, const basalt::model::DecodeRequest& r) {
                 solo_early_err_ = df_on ? "dflash2: the early commit failed" : "dmtp: the early commit failed";
         });
     }
+    if (expert_trace_.active()) {
+        trace_state("before_window");
+        const int rows = (int) r.n_tokens;
+        const int64_t pos = r.pos;
+        expert_trace_.begin_window(ba_win, xq_stage, 1, &b, &rows, &pos);
+    }
     const bool ran = ver.run(r.n_tokens, r.tokens, r.pos, win_pool_fn, win_pool_user, solo_out, e);
+    if (expert_trace_.active()) expert_trace_.end_window(ran && !drive.d.failed);
     ver.set_taps_hook(nullptr);
     if (!ran || drive.d.failed) {
         if (drive.d.failed && drive.d.fail) e = drive.d.fail;
@@ -219,6 +226,7 @@ Result Engine::solo_window(int b, const basalt::model::DecodeRequest& r) {
 Result Engine::solo_kept(int keep) {
     std::string e;
     solo_kept_ = keep;
+    if (expert_trace_.active()) expert_trace_.kept(&keep, 1);
     if (solo_T_ > 1 && solo_own_) solo_cum_.observe(solo_conf_, solo_T_ - 1, keep - 1);
     if (solo_rule_on_) solo_rule_.observe(solo_own_ ? solo_T_ - 1 : 0, solo_own_ ? keep - 1 : 0);
     if (solo_rule_on_ && solo_rule_.use_top1 && solo_T_ == 1) {   // a window without drafts: the target's confidence

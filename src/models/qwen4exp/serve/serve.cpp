@@ -339,8 +339,37 @@ int Engine::serve() {
         return rc;
     }
     loan_return_ready_ = true;
+    // Start after synthetic warmups, before normal requests. Only the currently studied host-planned,
+    // single-card/single-slot Flash-Next path has a complete route callback.
+    if (const char* path = std::getenv("BASALT_EXPERT_TRACE"); path && *path) {
+        if (g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
+            std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
+            ver.zero_doorbell() || !batch_adapt || drive.d.usage.empty()) {
+            basalt::log::warn("basalt serve", "expert trace: unsupported geometry or serving path; tracing disabled");
+        } else if (expert_trace_.open(path)) {
+            std::vector<uint64_t> layer_bytes, slot_bytes;
+            const auto& lay = basalt::kernels::cpu::expert_layout();
+            for (int64_t l = 0; l < g.n_layers; ++l)
+                layer_bytes.push_back((uint64_t) lay.blob_bytes(l));
+            const auto* off = xcache.slot_offsets();
+            const int64_t ns = xcache.full_slots();
+            for (int64_t i = 0; i < ns; ++i) {
+                const uint64_t end = off && i + 1 < ns ? off[i + 1] : (uint64_t) xcache.full_bytes();
+                slot_bytes.push_back(off ? end - off[i] : (uint64_t) xcache.full_bytes() / (uint64_t) ns);
+            }
+            expert_trace_.start(g.n_layers, g.n_expert, g.n_expert_used, layer_bytes, slot_bytes,
+                                prof_rank, drive.d.usage, o.adapt_every, o.adapt_swaps, fast_decay, xq_across,
+                                adapt_promotion_margin_, effective_adapt_layers(adapt_decay_by_layer_, fast_decay),
+                                effective_adapt_layers(adapt_promotion_margin_by_layer_, adapt_promotion_margin_),
+                                 !adapt_global_layer_bytes_.empty());
+            trace_state("start");
+            drive.d.research_trace = &expert_trace_;
+        }
+    }
     const int code = basalt::program::serve::run_session(o, model_file, *adapter, started);
     at_exit();
+    expert_trace_.finish("engine_exit");
+    drive.d.research_trace = nullptr;
     return code;
 }
 

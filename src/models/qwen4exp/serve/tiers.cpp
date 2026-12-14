@@ -185,8 +185,12 @@ SwapRankInput Engine::rank_input() {
 
 bool Engine::rank_swaps(const SwapRankInput& input, bool across, size_t base, size_t cap, size_t saturation,
                            std::vector<Swap>& swaps) {
+    if (!adapt_global_layer_bytes_.empty())
+        return swap_ranker_.by_size(input, adapt_global_layer_bytes_, cap, saturation, swaps,
+                                    adapt_promotion_margin_);
     if (across) return swap_ranker_.across(input, base, cap, saturation, swaps);
-    return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps);
+    return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps, adapt_promotion_margin_,
+                                 adapt_promotion_margin_by_layer_);
 }
 
 // When the next round_begin starts a round, its ranking is made here, while the host waits on the lone slot's
@@ -209,7 +213,8 @@ bool Engine::adapt() {
     const bool timing = basalt::core::diagnostics().decode_timing;
     if (!pending.empty()) return true;   // the previous swaps are still in flight
     const size_t cap = (size_t) o.adapt_swaps;
-    rank_swaps(rank_input(), false, cap, cap, 0, ranked_swaps_);
+    swap_ranker_.by_layer(rank_input(), promote_load, cap, 0, ranked_swaps_,
+                          adapt_promotion_margin_, adapt_promotion_margin_by_layer_);
     auto& swaps = ranked_swaps_;
     std::vector<int> staged_on;   // the devices whose adapt streams hold copies back (-1: CUDA0)
     {
@@ -302,7 +307,7 @@ bool Engine::adapt() {
             return false;
         }
     }
-    for (float& v : drive.d.usage) v *= o.adapt_decay;
+    decay_adapt_usage(drive.d.usage, (size_t) g.n_expert, o.adapt_decay, adapt_decay_by_layer_);
     return true;
 }
 
@@ -317,8 +322,33 @@ void Engine::xq_settle() {
     xq_unsettled = false;
 }
 
+void Engine::trace_state(const char* reason) {
+    if (!expert_trace_.active()) return;
+    expert_trace_.state(reason, ba_win, xq_stage, xcache.slots(), xcache.bytes(),
+                        host_res, loan_return_.state.protected_experts);
+}
+
+void Engine::trace_swaps(const char* phase, bool ready) {
+    if (!expert_trace_.active()) return;
+    const auto& lay = basalt::kernels::cpu::expert_layout();
+    std::vector<basalt::core::ExpertTrace::Move> m;
+    m.reserve(xq.size());
+    for (size_t i = 0; i < xq.size(); ++i) {
+        const XSwap& x = xq[i];
+        const int ok = ready ? (i >= xq_copy_ok.size() || xq_copy_ok[i] != 0 ? 1 : 0) : -1;
+        m.push_back({(int64_t) x.layer * g.n_expert + x.in, (int64_t) x.lout * g.n_expert + x.out,
+                     x.slot, (uint64_t) lay.blob_size(x.layer, x.in), x.xchg ? (uint64_t) lay.blob_size(x.lout, x.out) : 0u, ok});
+    }
+    expert_trace_.moves(phase, trace_planned_round_, ba_win, m);
+}
+
 bool Engine::xq_round() {
     xq_settle();
+    if (expert_trace_.active()) {
+        trace_planned_round_ = ba_win;
+        trace_state("before_adapt");
+        if (ba_rounds % 128 == 0) expert_trace_.usage_checkpoint(ba_win, drive.d.usage);
+    }
     const bool timing = basalt::core::diagnostics().decode_timing;
     // The base share goes first, then the peer, then the extra swaps of a saturated round.
     const size_t base = (size_t) o.adapt_swaps;
@@ -361,6 +391,13 @@ bool Engine::xq_round() {
         }
         const int32_t slot = host_res[(size_t) s.lout * g.n_expert + s.out];
         if (slot < 0) return true;
+        if (!adapt_global_layer_bytes_.empty() &&
+            (slot >= xcache.slots() || lay.blob_bytes(s.layer) != lay.blob_bytes(s.lout) ||
+             (uint64_t) (xcache.bytes_of((int64_t) slot + 1) - xcache.bytes_of(slot)) <
+                 (uint64_t) lay.blob_size(s.layer, s.in))) {
+            basalt::log::error("basalt serve", "global allocation: incompatible expert slot %d", (int) slot);
+            return false;
+        }
         if (lay.has_per_expert(s.layer) && xcache.slot_offsets() != nullptr) {
             const uint64_t* soff = xcache.slot_offsets();
             const uint64_t cap = (slot + 1 < xcache.full_slots() ? soff[slot + 1] : (uint64_t) xcache.full_bytes()) - soff[slot];
@@ -426,13 +463,17 @@ bool Engine::xq_round() {
                                (size_t) swaps[i].layer * g.n_expert + swaps[i].in)) continue;
         if (!plan(swaps[i])) { rollback_xq(); return false; }
     }
+    if (expert_trace_.active()) {
+        expert_trace_.round(ba_win, base, cap, xq.size(), n_noplace, xq_saturated, fast_decay);
+        if (!xq.empty()) trace_swaps("planned", false);
+    }
     xq_swapped += (int64_t) xq.size();
     xq_noplace += (int64_t) n_noplace;
     if (!xq.empty()) {
         cudaEventRecord(adapt_ev, adapt_stream);
         xq_stage = 1;
     }
-    for (float& v : drive.d.usage) v *= fast_decay;
+    decay_adapt_usage(drive.d.usage, (size_t) g.n_expert, fast_decay, adapt_decay_by_layer_);
     return true;
 }
 
@@ -462,6 +503,7 @@ bool Engine::xq_advance(bool wait) {
             }
             host_res[(size_t) x.lout * g.n_expert + x.out] = basalt::core::kNotResident;
         }
+        if (expert_trace_.active()) trace_swaps("evicted", false);
         {   // the residency uploads go ahead of the incoming copies in the copy queue
             std::string perr;
             if (!ver.dm_presync(perr)) basalt::log::warn("basalt serve", "%s", perr.c_str());
@@ -587,6 +629,7 @@ bool Engine::xq_advance(bool wait) {
         if (!peer.reassign(x.layer, x.in, x.lout, x.out, srcp->blob(x.lout, x.out), perr))
             basalt::log::warn("basalt serve", "%s", perr.c_str());
     }
+    if (expert_trace_.active()) trace_swaps(nowait ? "published_unsettled" : "ready", true);
     xq.clear();
     xq_copy_ok.clear();
     xq_word_failed = false;
@@ -660,6 +703,81 @@ int Engine::init_tiers() {
     for (int64_t l = 1; xq_across && l < g.n_layers; ++l)
         xq_across = !basalt::kernels::cpu::expert_layout().has_per_expert(l) &&
                     basalt::kernels::cpu::expert_layout().blob_bytes(l) == basalt::kernels::cpu::expert_layout().blob_bytes(0);
+
+    // Research knobs are intentionally limited to the measured Flash-Next path.
+    const char* margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN");
+    const char* layer_decay = std::getenv("BASALT_ADAPT_DECAY_BY_LAYER");
+    const char* layer_margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER");
+    const char* global = std::getenv("BASALT_ADAPT_GLOBAL_ALLOCATION");
+    if (global && std::string_view(global) != "1") {
+        basalt::log::error("basalt serve", "invalid BASALT_ADAPT_GLOBAL_ALLOCATION (expected 1 or unset)");
+        return 1;
+    }
+    if (margin || layer_decay || layer_margin || global) {
+        if (!o.serve || g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
+            std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
+            ver.zero_doorbell() || xq_across || drive.d.usage.empty() || o.adapt_every <= 0 || o.adapt_swaps <= 0) {
+            basalt::log::error("basalt serve", "adaptive experiment requires single-slot, single-GPU, "
+                               "host-planned Flash-Next with per-layer adaptive ranking");
+            return 1;
+        }
+    }
+    if (margin) {
+        if (!parse_adapt_scalar(margin, 0.0f, 1000000.0f, adapt_promotion_margin_)) {
+            basalt::log::error("basalt serve", "invalid BASALT_ADAPT_PROMOTION_MARGIN (expected 0..1000000)");
+            return 1;
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: promotion margin %.9g", (double) adapt_promotion_margin_);
+    }
+
+    if (layer_decay) {
+        if (!parse_adapt_layers(layer_decay, (size_t) g.n_layers, -1.0f, 0.0f, 1.0f,
+                                adapt_decay_by_layer_)) {
+            basalt::log::error("basalt serve", "invalid BASALT_ADAPT_DECAY_BY_LAYER (expected layer:factor pairs, 0..1)");
+            return 1;
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: decay by layer %s (default %.9g)",
+                          layer_decay, (double) fast_decay);
+        if (!o.expert_profile_save.empty())
+            basalt::log::warn("basalt serve", "layer-dependent decay changes learned profile heat; use a separate profile");
+    }
+
+    if (layer_margin) {
+        if (!parse_adapt_layers(layer_margin, (size_t) g.n_layers, -1.0f, 0.0f, 1000000.0f,
+                                adapt_promotion_margin_by_layer_)) {
+            basalt::log::error("basalt serve", "invalid BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER "
+                               "(expected layer:margin pairs, 0..1000000)");
+            return 1;
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: promotion margin by layer %s (default %.9g)",
+                          layer_margin, (double) adapt_promotion_margin_);
+    }
+
+    if (global) {
+        if (layer_decay || layer_margin || !xcache.valid() || xcache.per_layer_admission() || profile.empty()) {
+            basalt::log::error("basalt serve", "global allocation needs a shared profile cache and uniform heat settings");
+            return 1;
+        }
+        const auto& lay = basalt::kernels::cpu::expert_layout();
+        for (int64_t l = 0; l < g.n_layers; ++l) {
+            if (lay.has_per_expert(l)) {
+                basalt::log::error("basalt serve", "global allocation experiment requires uniform blobs within each layer");
+                return 1;
+            }
+            adapt_global_layer_bytes_.push_back((uint64_t) lay.blob_bytes(l));
+        }
+        for (size_t i = 0; i < host_res.size(); ++i) {
+            const int32_t slot = host_res[i];
+            if (slot < 0) continue;
+            if (slot >= xcache.slots() ||
+                (uint64_t) (xcache.bytes_of((int64_t) slot + 1) - xcache.bytes_of(slot)) <
+                    adapt_global_layer_bytes_[i / (size_t) g.n_expert]) {
+                basalt::log::error("basalt serve", "global allocation: invalid initial expert slot");
+                return 1;
+            }
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: global allocation within equal-size blob classes");
+    }
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots
     xq_saturated = false;   // the last round had at least kSatRatio times --adapt-swaps misses to swap
