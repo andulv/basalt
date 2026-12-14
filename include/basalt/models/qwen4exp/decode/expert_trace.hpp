@@ -84,7 +84,7 @@ public:
     void start(int64_t layers, int64_t experts, int64_t top_k,
                const std::vector<uint64_t>& layer_bytes, const std::vector<uint64_t>& slot_bytes,
                const std::vector<int32_t>& rank, const std::vector<float>& usage,
-               int every, int swaps, double decay, bool across) {
+               int every, int swaps, double decay, bool across, double promotion_margin = 1.5) {
         if (!active()) return;
         layers_ = layers;
         event("start", "\"schema\":1,\"layers\":" + std::to_string(layers) +
@@ -93,6 +93,7 @@ public:
               ",\"prior_rank\":" + array(rank) + ",\"usage\":" + counts(usage) +
               ",\"adapt_every\":" + std::to_string(every) + ",\"adapt_swaps\":" + std::to_string(swaps) +
               ",\"adapt_decay\":" + num(decay) + ",\"across_layers\":" + (across ? "true" : "false") +
+              ",\"promotion_margin\":" + num(promotion_margin) +
               ",\"max_windows\":" + std::to_string(limit_));
         flush();
     }

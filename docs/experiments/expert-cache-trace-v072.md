@@ -6,7 +6,7 @@ Research-only branch based on the server's recorded upstream commit `c696074aa19
 
 Capture ordered target expert demands, actual CPU/VRAM/PCIe classifications, grouped row boundaries, host dispatch timing, cache residency/capacity changes, prompt usage seeds and adaptive swap phases. This permits offline research on a trace of the actual workload, not just a ranking or sampled hit rate.
 
-The first version supports the current 48-layer × 512-expert, top-10 Flash-Next, one GPU, one slot, adaptive host-planned path. It is opt-in. It starts after warmup and before requests. It adds no CUDA synchronization and changes no placement or inference policy. It writes buffered JSON Lines on the serving thread, not on CUDA copy workers. It can still affect timings. Do not use instrumented throughput as a production performance benchmark.
+The first version supports the current 48-layer × 512-expert, top-10 Flash-Next, one GPU, one slot, adaptive host-planned path. It is opt-in. It starts after warmup and before requests. The trace itself adds no CUDA synchronization and changes no placement or inference policy. It writes buffered JSON Lines on the serving thread, not on CUDA copy workers. It can still affect timings. Do not use instrumented throughput as a production performance benchmark.
 
 It captures target verify/decode work including rows that are later rejected, not per-expert MTP-drafter work or ordered prefill routes. It records prefill histograms where the existing seed logic exposes them. In the current pack the MTP expert weights are already GPU-resident. The trace contains no prompts, token IDs, outputs, logits, tool arguments or weights.
 
@@ -51,3 +51,21 @@ Use the actual per-window demands and state to calibrate a fixed-route simulator
 ## Quick server handoff
 
 Return the first valid trace plus its summary and startup/config evidence. Record any missing layer callbacks, build problems or trace overhead. If the trace is useful, a second distinct normal session (different task or topic change) is valuable for held-out evaluation. No requirement to run multiple synthetic workloads.
+
+
+## Adaptive policy experiment: promotion margin
+
+The experimental branch accepts `BASALT_ADAPT_PROMOTION_MARGIN` on the engine process. This sets the minimum usage-score gain of an incoming expert over the resident expert it replaces. The default is 1.5. It does not change the minimum candidate usage (2.0), peer penalty, saturation or swap cap.
+
+The setting is intentionally limited to the host-planned single-slot, single-GPU Flash-Next path with unequal expert blob sizes and per-layer ranking. A malformed setting or unsupported engine path fails at startup. If the variable is absent, the original policy is unchanged. The engine logs the effective override, and the trace start event adds `promotion_margin`.
+
+To compare the simulator candidates, set `adapt-decay: 0.98` in the existing model configuration and restart the test engine for each value:
+
+```sh
+unset BASALT_ADAPT_PROMOTION_MARGIN  # original margin 1.5
+export BASALT_ADAPT_PROMOTION_MARGIN=3.0
+# Separate run:
+export BASALT_ADAPT_PROMOTION_MARGIN=4.0
+```
+
+Set only one value per run. Keep the model, starting profile, context, MTP, CPU settings and workload constant. Disable route tracing for throughput comparisons. Record task completion time, decode rate, hit rate and adaptive copies. Trace-enabled comparisons are for policy measurements, not clean speed benchmarks.

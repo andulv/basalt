@@ -291,7 +291,8 @@ int QfnEngine::serve() {
                 slot_bytes.push_back(off ? end - off[i] : (uint64_t) xcache.full_bytes() / (uint64_t) ns);
             }
             expert_trace_.start(g.n_layers, g.n_expert, g.n_expert_used, layer_bytes, slot_bytes,
-                                prof_rank, drive.d.usage, o.adapt_every, o.adapt_swaps, fast_decay, xq_across);
+                                prof_rank, drive.d.usage, o.adapt_every, o.adapt_swaps, fast_decay, xq_across,
+                                adapt_promotion_margin_);
             trace_state("start");
             drive.d.research_trace = &expert_trace_;
         }

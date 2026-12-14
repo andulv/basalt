@@ -1,5 +1,7 @@
 #pragma once
 
+#include "adapt_experiment.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -112,7 +114,7 @@ public:
     }
 
     bool by_layer(const SwapRankInput& input, float promote_load, size_t cap, size_t saturation,
-                  std::vector<Swap>& swaps) {
+                  std::vector<Swap>& swaps, float promotion_margin = kAdaptPromotionMargin) {
         swaps.clear();
         swaps.reserve(input.usage.size() / 2);
         layer_cand_.reserve((size_t) input.experts);
@@ -147,7 +149,7 @@ public:
             for (size_t i = 0; i < pairs; ++i) {
                 const auto& c = layer_cand_[i];
                 const auto& v = layer_vict_[i];
-                if (c.first < v.first + 1.5f) break;
+                if (c.first < v.first + promotion_margin) break;
                 swaps.push_back({c.first - v.first, l, c.second, v.second, l});
             }
         }

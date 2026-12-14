@@ -186,7 +186,7 @@ SwapRankInput QfnEngine::rank_input() {
 bool QfnEngine::rank_swaps(const SwapRankInput& input, bool across, size_t base, size_t cap, size_t saturation,
                            std::vector<Swap>& swaps) {
     if (across) return swap_ranker_.across(input, base, cap, saturation, swaps);
-    return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps);
+    return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps, adapt_promotion_margin_);
 }
 
 // When the next round_begin starts a round, its ranking is made here, while the host waits on the lone slot's
@@ -670,6 +670,22 @@ int QfnEngine::init_tiers() {
     xq_across = xpeers.empty() && !peer_excl;
     for (int64_t l = 1; xq_across && l < g.n_layers; ++l)
         xq_across = basalt::kernels::cpu::expert_layout().blob_bytes(l) == basalt::kernels::cpu::expert_layout().blob_bytes(0);
+
+    // Research knobs are intentionally limited to the measured Flash-Next path.
+    if (const char* margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN")) {
+        if (!o.serve || g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
+            std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
+            ver.zero_doorbell() || xq_across || drive.d.usage.empty() || o.adapt_every <= 0 || o.adapt_swaps <= 0) {
+            basalt::log::error("basalt serve", "BASALT_ADAPT_PROMOTION_MARGIN requires single-slot, single-GPU, "
+                               "host-planned Flash-Next with per-layer adaptive ranking");
+            return 1;
+        }
+        if (!parse_adapt_scalar(margin, 0.0f, 1000000.0f, adapt_promotion_margin_)) {
+            basalt::log::error("basalt serve", "invalid BASALT_ADAPT_PROMOTION_MARGIN (expected 0..1000000)");
+            return 1;
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: promotion margin %.9g", (double) adapt_promotion_margin_);
+    }
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots
     xq_saturated = false;   // the last round had at least kSatRatio times --adapt-swaps misses to swap

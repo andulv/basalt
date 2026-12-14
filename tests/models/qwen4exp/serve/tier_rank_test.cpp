@@ -225,6 +225,25 @@ void benchmark(const std::vector<Fixture>& tables) {
 }  // namespace
 
 int main() {
+    using basalt::models::qwen4exp::serve::parse_adapt_scalar;
+    float margin = 0;
+    if (!parse_adapt_scalar("3.0", 0.0f, 1000000.0f, margin) || margin != 3.0f) return 1;
+    for (const char* invalid : {"", "nan", "inf", "-1", "3junk", "1000001"})
+        if (parse_adapt_scalar(invalid, 0.0f, 1000000.0f, margin)) return 1;
+    {
+        Fixture f(1, 2);
+        f.res = {0, -1};
+        f.usage = {1.0f, 3.0f};
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        ranker.by_layer(f.input(), 0.0f, 1, 1, swaps);
+        if (swaps.size() != 1 || swaps[0].in != 1 || swaps[0].out != 0) return 1;
+        ranker.by_layer(f.input(), 0.0f, 1, 1, swaps, 3.0f);
+        if (!swaps.empty()) return 1;
+        f.usage[1] = 4.0f;
+        ranker.by_layer(f.input(), 0.0f, 1, 1, swaps, 3.0f);
+        if (swaps.size() != 1) return 1;
+    }
     Comparison compare;
     if (!compare.check(Fixture(0, 0), "empty geometry", 96)) return 1;
     Fixture ties(kLayers, kExperts);
