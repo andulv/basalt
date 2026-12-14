@@ -317,6 +317,7 @@ private:
     float adapt_promotion_margin_ = kAdaptPromotionMargin;
     std::vector<float> adapt_promotion_margin_by_layer_;
     std::vector<uint64_t> adapt_global_layer_bytes_;
+    std::vector<uint64_t> adapt_global_slot_capacity_;   // nonempty for best-fit; fixed physical slot boundaries
     SwapRanker swap_ranker_;
     std::vector<Swap> ranked_swaps_;
     // the next round's ranking, made while the lone slot's drafts run, with what it read and its arguments

@@ -321,6 +321,36 @@ int main() {
         if (swaps.size() != 1 || swaps[0].layer != 1 || swaps[0].in != 1 ||
             swaps[0].lout != 1 || swaps[0].out != 0) return 1;
     }
+    {
+        Fixture f(3, 3);
+        const std::vector<uint64_t> sizes{100, 200, 300};
+        const std::vector<uint64_t> slots{100, 200, 300};
+        f.res = {0, -1, -1, 1, -1, -1, 2, -1, -1};
+        f.usage = {10, 20, 19, 1, 0, 0, 2, 50, 0};
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        if (!ranker.by_fit(f.input(), sizes, slots, 2, 2, swaps, 1.5f) || swaps.size() != 2)
+            return 1;
+        // A hot small expert may take the medium slot; the hot large expert needs the large slot.
+        if (swaps[0].layer != 0 || swaps[0].in != 1 || swaps[0].lout != 1 ||
+            swaps[1].layer != 2 || swaps[1].in != 1 || swaps[1].lout != 2) return 1;
+        // After that cross-size swap, the physical capacity must remain 200, not 100.
+        f.res = {0, 1, -1, -1, -1, -1, 2, -1, -1};
+        f.usage = {20, 1, 0, 0, 60, 0, 100, 0, 0};
+        ranker.by_fit(f.input(), sizes, slots, 1, 1, swaps);
+        if (swaps.size() != 1 || swaps[0].layer != 1 || swaps[0].lout != 0 || swaps[0].out != 1) return 1;
+        f.protected_experts.assign(f.res.size(), 0);
+        f.protected_experts[1] = 1;
+        ranker.by_fit(f.input(), sizes, slots, 3, 3, swaps);
+        if (!swaps.empty()) return 1;
+        f.protected_experts.clear();
+        f.usage = {0, 0, 0, 0, 0, 0, 100, 1000, 0};
+        ranker.by_fit(f.input(), sizes, slots, 2, 2, swaps);
+        if (swaps.size() != 1 || swaps[0].layer != 2 || swaps[0].lout != 2) return 1;
+        f.res[6] = 99;  // bad slot: reject before making a plan
+        ranker.by_fit(f.input(), sizes, slots, 2, 2, swaps);
+        if (!swaps.empty()) return 1;
+    }
     Comparison compare;
     if (!compare.check(Fixture(0, 0), "empty geometry", 96)) return 1;
     Fixture ties(kLayers, kExperts);

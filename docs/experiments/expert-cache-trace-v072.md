@@ -139,3 +139,36 @@ hit rates are not predictions for this restricted runtime policy.
    cross-layer moves, RAM spare misses and output-quality checks. Do not save over the initial expert profile.
 
 No GPU build, parity or performance results are established by this patch.
+
+## v0.7.3: global best-fit experiment
+
+This branch ports the previous research settings to v0.7.3 without replacing its new per-expert
+size checks or RAM spare allocator. Use the same uniform-within-layer Flash-Next pack as before.
+
+- Unset `BASALT_ADAPT_GLOBAL_ALLOCATION`: original upstream layer policy.
+- Set it to `1`: the previous equal-size class policy.
+- Set it to `best-fit`: global one-for-one swaps, based on the physical capacity of each GPU slot.
+
+The best-fit ranker chooses the largest positive heat gain per incoming byte among compatible
+candidate/victim pairs. The slot's capacity stays fixed even when a smaller expert occupies it.
+Equal scores prefer less wasted capacity. Protected experts, the promotion margin, the minimum
+usage, the swap cap and the existing asynchronous refill phases still apply. The RAM allocator
+uses upstream's best-fit reuse; a round with no compatible free RAM place defers the move.
+No splitting, coalescing, relocation of retained experts or additional VRAM allocation occurs.
+It can waste more bytes than the equal-size policy; measure both hit rate and unused capacity.
+The trace has a separate `global_allocation_best_fit` field.
+
+### Server comparison
+
+Build the v0.7.3 upstream tag, the v0.7.3 port commit, and this best-fit commit separately.
+Run `tier_rank_test` and the trace smoke test (the latter as a standalone C++20 program).
+For every test keep the same model checksum, start profile, context, KV, pool, MTP, power limit
+and workload. Disable trace for throughput. Start with decay 0.98 and promotion margin 4;
+compare the equal-size and best-fit policies with the same cadence and swap cap. Repeat matched
+runs in ABBA order. Keep the 0.7.2 build as the previous experimental reference.
+Use a separate short trace to audit actual slot capacities, duplicate slots, cross-size moves,
+physical vs occupied bytes and deferred RAM spares. Check greedy output/quality; placement may
+change rounding. Do not overwrite the original profile. Verify prompt loans and KV shrink/regrow
+with the best-fit policy enabled, not only steady decode.
+
+Full GPU compilation, quality and throughput validation require the server.

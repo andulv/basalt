@@ -213,6 +213,87 @@ public:
         return eligible >= saturation;
     }
 
+    // Global one-for-one swaps constrained by actual GPU slot capacity.
+    // One sorted candidate queue per blob size and one victim queue per physical
+    // capacity suffice: at each step only their heads can maximize heat gain/byte.
+    bool by_fit(const SwapRankInput& input, std::span<const uint64_t> layer_bytes,
+                std::span<const uint64_t> slot_capacity, size_t cap, size_t saturation,
+                std::vector<Swap>& swaps, float promotion_margin = kAdaptPromotionMargin) {
+        swaps.clear();
+        if (layer_bytes.size() != (size_t) input.layers || !input.peer.empty()) return false;
+        const size_t limit = std::max(cap, saturation);
+        struct Bucket {
+            uint64_t bytes;
+            std::vector<Entry> entries;
+            size_t next = 0;
+        };
+        std::vector<Bucket> candidates, victims;
+        auto add = [](std::vector<Bucket>& buckets, uint64_t bytes, Entry entry) {
+            auto it = std::find_if(buckets.begin(), buckets.end(),
+                                   [bytes](const Bucket& b) { return b.bytes == bytes; });
+            if (it == buckets.end()) {
+                buckets.push_back({bytes, {}});
+                it = buckets.end() - 1;
+            }
+            it->entries.push_back(entry);
+        };
+        for (int32_t l = 0; l < input.layers; ++l) {
+            const uint64_t bytes = layer_bytes[(size_t) l];
+            if (bytes == 0) { swaps.clear(); return false; }
+            for (int32_t e = 0; e < input.experts; ++e) {
+                const size_t i = (size_t) l * input.experts + e;
+                if (input.reserved(i)) continue;
+                const float heat = input.usage[i];
+                const int32_t slot = input.res[i];
+                if (slot >= 0) {
+                    if ((size_t) slot >= slot_capacity.size() || slot_capacity[(size_t) slot] < bytes)
+                        return false;
+                    add(victims, slot_capacity[(size_t) slot], {heat, 0, l, e});
+                } else if (heat >= 2.0f) {
+                    add(candidates, bytes, {heat, 0, l, e});
+                }
+            }
+        }
+        for (auto& b : candidates)
+            sort_prefix(b.entries, std::min(limit, b.entries.size()), better);
+        for (auto& b : victims)
+            sort_prefix(b.entries, std::min(limit, b.entries.size()), worse);
+        size_t eligible = 0;
+        for (; eligible < limit; ++eligible) {
+            Bucket* cin = nullptr;
+            Bucket* vout = nullptr;
+            double best_gain = -1.0;
+            for (auto& cb : candidates) {
+                if (cb.next >= cb.entries.size()) continue;
+                const Entry& c = cb.entries[cb.next];
+                for (auto& vb : victims) {
+                    if (vb.bytes < cb.bytes || vb.next >= vb.entries.size()) continue;
+                    const Entry& v = vb.entries[vb.next];
+                    const float gain = c.usage - v.usage;
+                    if (gain <= 0.0f || c.usage < v.usage + promotion_margin) continue;
+                    const double score = (double) gain / cb.bytes;
+                    // Equal scores prefer less internal fragmentation, then pair IDs.
+                    if (!cin || score > best_gain ||
+                        (score == best_gain &&
+                         std::make_tuple(vb.bytes - cb.bytes, c.layer, c.expert, v.layer, -v.expert) <
+                         std::make_tuple(vout->bytes - cin->bytes, cin->entries[cin->next].layer,
+                                         cin->entries[cin->next].expert, vout->entries[vout->next].layer,
+                                         -vout->entries[vout->next].expert))) {
+                        cin = &cb;
+                        vout = &vb;
+                        best_gain = score;
+                    }
+                }
+            }
+            if (!cin) break;
+            const Entry& c = cin->entries[cin->next++];
+            const Entry& v = vout->entries[vout->next++];
+            if (eligible < cap)
+                swaps.push_back({c.usage - v.usage, c.layer, c.expert, v.expert, v.layer});
+        }
+        return eligible >= saturation;
+    }
+
 private:
     std::vector<uint64_t> sizes_;
     struct Entry { float usage; int32_t rank, layer, expert; };

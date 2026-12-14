@@ -361,7 +361,7 @@ int Engine::serve() {
                                 prof_rank, drive.d.usage, o.adapt_every, o.adapt_swaps, fast_decay, xq_across,
                                 adapt_promotion_margin_, effective_adapt_layers(adapt_decay_by_layer_, fast_decay),
                                 effective_adapt_layers(adapt_promotion_margin_by_layer_, adapt_promotion_margin_),
-                                 !adapt_global_layer_bytes_.empty());
+                                 !adapt_global_layer_bytes_.empty(), !adapt_global_slot_capacity_.empty());
             trace_state("start");
             drive.d.research_trace = &expert_trace_;
         }

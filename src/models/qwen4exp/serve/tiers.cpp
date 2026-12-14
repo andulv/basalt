@@ -185,6 +185,9 @@ SwapRankInput Engine::rank_input() {
 
 bool Engine::rank_swaps(const SwapRankInput& input, bool across, size_t base, size_t cap, size_t saturation,
                            std::vector<Swap>& swaps) {
+    if (!adapt_global_slot_capacity_.empty())
+        return swap_ranker_.by_fit(input, adapt_global_layer_bytes_, adapt_global_slot_capacity_,
+                                   cap, saturation, swaps, adapt_promotion_margin_);
     if (!adapt_global_layer_bytes_.empty())
         return swap_ranker_.by_size(input, adapt_global_layer_bytes_, cap, saturation, swaps,
                                     adapt_promotion_margin_);
@@ -392,7 +395,8 @@ bool Engine::xq_round() {
         const int32_t slot = host_res[(size_t) s.lout * g.n_expert + s.out];
         if (slot < 0) return true;
         if (!adapt_global_layer_bytes_.empty() &&
-            (slot >= xcache.slots() || lay.blob_bytes(s.layer) != lay.blob_bytes(s.lout) ||
+            (slot >= xcache.slots() || (adapt_global_slot_capacity_.empty() &&
+             lay.blob_bytes(s.layer) != lay.blob_bytes(s.lout)) ||
              (uint64_t) (xcache.bytes_of((int64_t) slot + 1) - xcache.bytes_of(slot)) <
                  (uint64_t) lay.blob_size(s.layer, s.in))) {
             basalt::log::error("basalt serve", "global allocation: incompatible expert slot %d", (int) slot);
@@ -709,8 +713,9 @@ int Engine::init_tiers() {
     const char* layer_decay = std::getenv("BASALT_ADAPT_DECAY_BY_LAYER");
     const char* layer_margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER");
     const char* global = std::getenv("BASALT_ADAPT_GLOBAL_ALLOCATION");
-    if (global && std::string_view(global) != "1") {
-        basalt::log::error("basalt serve", "invalid BASALT_ADAPT_GLOBAL_ALLOCATION (expected 1 or unset)");
+    const bool best_fit = global && std::string_view(global) == "best-fit";
+    if (global && std::string_view(global) != "1" && !best_fit) {
+        basalt::log::error("basalt serve", "invalid BASALT_ADAPT_GLOBAL_ALLOCATION (expected 1, best-fit or unset)");
         return 1;
     }
     if (margin || layer_decay || layer_margin || global) {
@@ -776,7 +781,13 @@ int Engine::init_tiers() {
                 return 1;
             }
         }
-        basalt::log::info("basalt serve", "adaptive experiment: global allocation within equal-size blob classes");
+        if (best_fit) {
+            for (int64_t sl = 0; sl < xcache.full_slots(); ++sl)
+                adapt_global_slot_capacity_.push_back((uint64_t) (xcache.bytes_of(sl + 1) - xcache.bytes_of(sl)));
+            basalt::log::info("basalt serve", "adaptive experiment: global allocation best-fit across fixed GPU slots");
+        } else {
+            basalt::log::info("basalt serve", "adaptive experiment: global allocation within equal-size blob classes");
+        }
     }
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots
