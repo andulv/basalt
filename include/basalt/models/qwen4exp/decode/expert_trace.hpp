@@ -94,7 +94,8 @@ public:
                const std::vector<uint64_t>& layer_bytes, const std::vector<uint64_t>& slot_bytes,
                const std::vector<int32_t>& rank, const std::vector<float>& usage,
                int every, int swaps, double decay, bool across, double promotion_margin = 1.5,
-               const std::vector<float>& decay_by_layer = {}) {
+               const std::vector<float>& decay_by_layer = {},
+               const std::vector<float>& promotion_margin_by_layer = {}) {
         if (!active()) return;
         layers_ = layers;
         event("start", "\"schema\":1,\"layers\":" + std::to_string(layers) +
@@ -105,6 +106,7 @@ public:
               ",\"adapt_decay\":" + num(decay) + ",\"across_layers\":" + (across ? "true" : "false") +
               ",\"promotion_margin\":" + num(promotion_margin) +
               ",\"adapt_decay_by_layer\":" + float_array(decay_by_layer) +
+              ",\"promotion_margin_by_layer\":" + float_array(promotion_margin_by_layer) +
               ",\"max_windows\":" + std::to_string(limit_));
         flush();
     }

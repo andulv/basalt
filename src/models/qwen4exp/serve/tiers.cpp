@@ -186,7 +186,8 @@ SwapRankInput QfnEngine::rank_input() {
 bool QfnEngine::rank_swaps(const SwapRankInput& input, bool across, size_t base, size_t cap, size_t saturation,
                            std::vector<Swap>& swaps) {
     if (across) return swap_ranker_.across(input, base, cap, saturation, swaps);
-    return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps, adapt_promotion_margin_);
+    return swap_ranker_.by_layer(input, promote_load, cap, saturation, swaps, adapt_promotion_margin_,
+                                 adapt_promotion_margin_by_layer_);
 }
 
 // When the next round_begin starts a round, its ranking is made here, while the host waits on the lone slot's
@@ -674,7 +675,8 @@ int QfnEngine::init_tiers() {
     // Research knobs are intentionally limited to the measured Flash-Next path.
     const char* margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN");
     const char* layer_decay = std::getenv("BASALT_ADAPT_DECAY_BY_LAYER");
-    if (margin || layer_decay) {
+    const char* layer_margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER");
+    if (margin || layer_decay || layer_margin) {
         if (!o.serve || g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
             std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
             ver.zero_doorbell() || xq_across || drive.d.usage.empty() || o.adapt_every <= 0 || o.adapt_swaps <= 0) {
@@ -701,6 +703,17 @@ int QfnEngine::init_tiers() {
                           layer_decay, (double) fast_decay);
         if (!o.expert_profile_save.empty())
             basalt::log::warn("basalt serve", "layer-dependent decay changes learned profile heat; use a separate profile");
+    }
+
+    if (layer_margin) {
+        if (!parse_adapt_layers(layer_margin, (size_t) g.n_layers, -1.0f, 0.0f, 1000000.0f,
+                                adapt_promotion_margin_by_layer_)) {
+            basalt::log::error("basalt serve", "invalid BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER "
+                               "(expected layer:margin pairs, 0..1000000)");
+            return 1;
+        }
+        basalt::log::info("basalt serve", "adaptive experiment: promotion margin by layer %s (default %.9g)",
+                          layer_margin, (double) adapt_promotion_margin_);
     }
 
     xq_stage = 0;   // 0 idle, 1 evictions copying to RAM, 2 incoming experts copying to their slots

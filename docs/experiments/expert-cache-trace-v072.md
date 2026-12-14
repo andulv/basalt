@@ -82,3 +82,25 @@ unset BASALT_ADAPT_DECAY_BY_LAYER  # restore scalar decay
 ```
 
 The override changes only usage-count decay at the end of each adaptation round, not prompt seeding. The trace start event records the full effective `adapt_decay_by_layer` vector when enabled (empty means use the scalar `adapt_decay`). The round-level scalar is the fallback. A learned profile's heat depends on the decay factors; disable profile saving or use a separate output file for these runs. Use a common initial profile. Do not compare heterogeneous-decay heat directly across layers.
+
+
+## Adaptive policy experiment: promotion margin by layer
+
+Set `BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER` to zero-based `layer:margin` pairs, in the same format as decay overrides. Each value must be finite and in 0..1000000. An unspecified layer uses `BASALT_ADAPT_PROMOTION_MARGIN` if set, otherwise 1.5. The setting changes only the minimum gain in same-layer ranking. It does not alter physical slot allocation or the ranking of eligible swaps by raw gain. The same engine restrictions apply.
+
+```sh
+# Example only. Run the simulator on a held-out trace before choosing layers.
+export BASALT_ADAPT_PROMOTION_MARGIN=3.0
+export BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER=0:1.5,12:4.0,47:2.0
+unset BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER
+unset BASALT_ADAPT_PROMOTION_MARGIN
+```
+
+The trace start event records the effective `promotion_margin_by_layer` vector when enabled (empty means use the scalar `promotion_margin`). This and the decay vector are additive schema-1 fields. Older trace readers can still audit recorded residency; a counterfactual simulator must read these fields to replay heterogeneous settings correctly.
+
+### Short validation sequence
+
+1. Build the branch. Run the CPU-only `tier_rank_test` (existing legacy parity tests and new parameter tests). Confirm a short request with all three environment variables unset.
+2. Compare global margin 1.5, 3.0 and 4.0 with global decay 0.98; keep the initial profile and workload the same. For throughput runs leave `BASALT_EXPERT_TRACE` unset.
+3. Run one short trace with each per-layer override enabled separately. Verify the 48-value effective vector in the start event. Verify that all unset layers inherit the scalar.
+4. Do not interpret arbitrary example layer selections as optimized policies. Select real candidates from separate offline traces; compare task time and quality, GPU/group hit rates and adaptive bytes. Record the exact commit and all effective settings.

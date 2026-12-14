@@ -261,6 +261,28 @@ int main() {
         decay_adapt_usage(usage, 2, 0.5f);
         if (usage != std::vector<float>{1, 1, 0.5f, 0.5f, 2, 2}) return 1;
     }
+    {
+        using basalt::models::qwen4exp::serve::parse_adapt_layers;
+        using basalt::models::qwen4exp::serve::effective_adapt_layers;
+        Fixture f(3, 2);
+        f.res = {0, -1, 1, -1, 2, -1};
+        f.usage = {1.0f, 3.0f, 1.0f, 3.0f, 1.0f, 5.0f};
+        std::vector<float> margins;
+        if (!parse_adapt_layers("0:1.5,2:4", 3, -1.0f, 0.0f, 1000000.0f, margins)) return 1;
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        // Layer 0 overrides the global margin, layer 1 inherits it, layer 2 meets its threshold exactly.
+        const bool saturated = ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f, margins);
+        if (!saturated || swaps.size() != 2 || swaps[0].layer != 2 || swaps[1].layer != 0) return 1;
+        if (effective_adapt_layers(margins, 3.0f) != std::vector<float>{1.5f, 3.0f, 4.0f}) return 1;
+        // A global-only run must still use its scalar on every layer.
+        ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f);
+        if (swaps.size() != 1 || swaps[0].layer != 2) return 1;
+        // A per-layer override can suppress an otherwise eligible promotion.
+        margins[2] = 4.1f;
+        ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f, margins);
+        if (swaps.size() != 1 || swaps[0].layer != 0) return 1;
+    }
     Comparison compare;
     if (!compare.check(Fixture(0, 0), "empty geometry", 96)) return 1;
     Fixture ties(kLayers, kExperts);

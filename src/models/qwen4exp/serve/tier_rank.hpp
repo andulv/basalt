@@ -114,7 +114,8 @@ public:
     }
 
     bool by_layer(const SwapRankInput& input, float promote_load, size_t cap, size_t saturation,
-                  std::vector<Swap>& swaps, float promotion_margin = kAdaptPromotionMargin) {
+                  std::vector<Swap>& swaps, float promotion_margin = kAdaptPromotionMargin,
+                  std::span<const float> promotion_margin_by_layer = {}) {
         swaps.clear();
         swaps.reserve(input.usage.size() / 2);
         layer_cand_.reserve((size_t) input.experts);
@@ -123,6 +124,8 @@ public:
             layer_cand_.clear();
             layer_vict_.clear();
             const size_t off = (size_t) l * input.experts;
+            const float min_gain = !promotion_margin_by_layer.empty() && promotion_margin_by_layer[(size_t) l] >= 0.0f
+                                       ? promotion_margin_by_layer[(size_t) l] : promotion_margin;
             float margin = kPromoteMargin;
             if (promote_load > 0.0f && !input.peer.empty()) {
                 float all = 0.0f, on = 0.0f;
@@ -149,7 +152,7 @@ public:
             for (size_t i = 0; i < pairs; ++i) {
                 const auto& c = layer_cand_[i];
                 const auto& v = layer_vict_[i];
-                if (c.first < v.first + promotion_margin) break;
+                if (c.first < v.first + min_gain) break;
                 swaps.push_back({c.first - v.first, l, c.second, v.second, l});
             }
         }
