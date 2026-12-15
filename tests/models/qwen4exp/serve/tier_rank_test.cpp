@@ -331,9 +331,20 @@ int main() {
         std::vector<Swap> swaps;
         if (!ranker.by_fit(f.input(), sizes, slots, 2, 2, swaps, 1.5f) || swaps.size() != 2)
             return 1;
-        // A hot small expert may take the medium slot; the hot large expert needs the large slot.
-        if (swaps[0].layer != 0 || swaps[0].in != 1 || swaps[0].lout != 1 ||
-            swaps[1].layer != 2 || swaps[1].in != 1 || swaps[1].lout != 2) return 1;
+        // The second small expert has gain/byte 17/100, above 48/300 for the large expert.
+        if (swaps[0].layer != 0 || swaps[0].in != 1 || swaps[0].lout != 1 || swaps[0].out != 0 ||
+            swaps[1].layer != 0 || swaps[1].in != 2 || swaps[1].lout != 2 || swaps[1].out != 0) {
+            std::fprintf(stderr, "best-fit: gain-per-byte ordering failed\n");
+            return 1;
+        }
+        // Reduce the second small expert's heat: 15/100 is now below 48/300.
+        f.usage[2] = 17;
+        if (!ranker.by_fit(f.input(), sizes, slots, 2, 2, swaps, 1.5f) || swaps.size() != 2 ||
+            swaps[0].layer != 0 || swaps[0].in != 1 || swaps[0].lout != 1 || swaps[0].out != 0 ||
+            swaps[1].layer != 2 || swaps[1].in != 1 || swaps[1].lout != 2 || swaps[1].out != 0) {
+            std::fprintf(stderr, "best-fit: compatible large expert ordering failed\n");
+            return 1;
+        }
         // After that cross-size swap, the physical capacity must remain 200, not 100.
         f.res = {0, 1, -1, -1, -1, -1, 2, -1, -1};
         f.usage = {20, 1, 0, 0, 60, 0, 100, 0, 0};
