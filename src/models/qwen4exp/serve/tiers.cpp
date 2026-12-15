@@ -713,14 +713,22 @@ int Engine::init_tiers() {
     const char* layer_decay = std::getenv("BASALT_ADAPT_DECAY_BY_LAYER");
     const char* layer_margin = std::getenv("BASALT_ADAPT_PROMOTION_MARGIN_BY_LAYER");
     const char* global = std::getenv("BASALT_ADAPT_GLOBAL_ALLOCATION");
+    const bool experiment_geometry = g.n_layers == 48 && g.n_expert == 512 && g.n_expert_used == 10;
+    if ((margin || layer_decay || layer_margin || global) && !experiment_geometry) {
+        basalt::log::info("basalt serve", "adaptive experiment overrides ignored for %lldx%lld geometry",
+                          (long long) g.n_layers, (long long) g.n_expert);
+        margin = nullptr;
+        layer_decay = nullptr;
+        layer_margin = nullptr;
+        global = nullptr;
+    }
     const bool best_fit = global && std::string_view(global) == "best-fit";
     if (global && std::string_view(global) != "1" && !best_fit) {
         basalt::log::error("basalt serve", "invalid BASALT_ADAPT_GLOBAL_ALLOCATION (expected 1, best-fit or unset)");
         return 1;
     }
     if (margin || layer_decay || layer_margin || global) {
-        if (!o.serve || g.n_layers != 48 || g.n_expert != 512 || g.n_expert_used != 10 ||
-            std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
+        if (!o.serve || std::max(o.batch, 1) != 1 || multi_gpu || peer.valid() || !stages.empty() ||
             ver.zero_doorbell() || xq_across || drive.d.usage.empty() || o.adapt_every <= 0 || o.adapt_swaps <= 0) {
             basalt::log::error("basalt serve", "adaptive experiment requires single-slot, single-GPU, "
                                "host-planned Flash-Next with per-layer adaptive ranking");
