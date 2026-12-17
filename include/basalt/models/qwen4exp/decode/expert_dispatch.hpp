@@ -9,6 +9,7 @@
 namespace basalt::core {
 
 class PeerExperts;
+class ExpertTrace;
 
 /// The adapter's own state.  One per session, reused every layer so the token path allocates nothing.
 struct ExpertDispatch {
@@ -129,6 +130,7 @@ struct ExpertDispatch {
     int64_t peer_entries = 0;      ///< routed entries the peer served in verify windows
     /// The server's expert map: the sample's routed entries in verify windows (counted once the server asks for it).
     ExpertMapTally map;
+    ExpertTrace* research_trace = nullptr;   ///< opt-in host-side research capture; owned by the serving engine
     /// Set when `dispatch` could not produce an answer.  The loop itself has no error channel, so this is
     /// where a source failure surfaces: the driver checks it after `session_loop` returns rather than the
     /// engine computing from a half-filled `parts`.

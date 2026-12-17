@@ -231,6 +231,7 @@ Result Session::decode_kept(basalt::model::ModelSession* const* sessions, const 
             for (int e = 0; e < kept[i]; ++e)
                 basalt::log::raw("LH %d %lld %016llx\n", s.b_, (long long) (s.pos0_ + e), (unsigned long long) rt.row_hash(kc, s.r0_ + e));
     }
+    if (rt.expert_trace_.active()) rt.expert_trace_.kept(kept, n);
     std::string err;
     if (rt.df_on) {   // the block drafter's context takes every window's kept rows, all slots in one pass
         int sb[basalt::kernels::kVerifyMaxT], r0[basalt::kernels::kVerifyMaxT], nn[basalt::kernels::kVerifyMaxT];
@@ -805,6 +806,10 @@ Result Session::prefill_chunk(const basalt::model::PrefillRequest& r) {
     reading_ = true;
     const int64_t stopped = e_.slot_read(b_, r, err, this);
     if (stopped == 0) {
+        if (e_.expert_trace_.active()) {
+            e_.expert_trace_.prompt_chunk(b_, r.pos, r.n_tokens, r.total_tokens);
+            e_.trace_state("after_prompt_chunk");
+        }
         // windows run before the next chunk on the whole expert cache: the loan goes back
         if (r.between && r.rows_after > 0 && !e_.read_pause(err)) return {Status::Error, err};
         return {};
@@ -831,9 +836,14 @@ void Session::end_prompt() {
     // image position table is the next picture read's
     if (!e_.mrope_host.empty()) (void) e_.vis_set(b_, e_.vis_slot[(size_t) b_].imgs, false, err);
     // a request decoded alone starts its adaptation from the experts its own prompt routed to
-    if (!hist.empty() && e_.slots_running_ <= 1)
+    const bool seeded = !hist.empty() && e_.slots_running_ <= 1;
+    if (seeded)
         seed_usage_from_prompt(e_.drive.d.usage, hist, hist_tokens, e_.host_res, e_.loan_return_.state.protected_experts,
                                e_.g.n_expert, e_.peer);
+    if (e_.expert_trace_.active()) {
+        e_.trace_state("after_prompt");
+        e_.expert_trace_.prompt_seed(b_, hist_tokens, hist, e_.drive.d.usage, seeded);
+    }
 }
 
 Result Session::round_begin(int running) {

@@ -225,6 +225,102 @@ void benchmark(const std::vector<Fixture>& tables) {
 }  // namespace
 
 int main() {
+    using basalt::models::qwen4exp::serve::parse_adapt_scalar;
+    float margin = 0;
+    if (!parse_adapt_scalar("3.0", 0.0f, 1000000.0f, margin) || margin != 3.0f) return 1;
+    for (const char* invalid : {"", "nan", "inf", "-1", "3junk", "1000001"})
+        if (parse_adapt_scalar(invalid, 0.0f, 1000000.0f, margin)) return 1;
+    {
+        Fixture f(1, 2);
+        f.res = {0, -1};
+        f.usage = {1.0f, 3.0f};
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        ranker.by_layer(f.input(), 0.0f, 1, 1, swaps);
+        if (swaps.size() != 1 || swaps[0].in != 1 || swaps[0].out != 0) return 1;
+        ranker.by_layer(f.input(), 0.0f, 1, 1, swaps, 3.0f);
+        if (!swaps.empty()) return 1;
+        f.usage[1] = 4.0f;
+        ranker.by_layer(f.input(), 0.0f, 1, 1, swaps, 3.0f);
+        if (swaps.size() != 1) return 1;
+    }
+    {
+        using basalt::models::qwen4exp::serve::parse_adapt_layers;
+        using basalt::models::qwen4exp::serve::decay_adapt_usage;
+        using basalt::models::qwen4exp::serve::effective_adapt_layers;
+        std::vector<float> layers;
+        if (!parse_adapt_layers("0:0.5,2:1", 3, -1.0f, 0.0f, 1.0f, layers) ||
+            layers != std::vector<float>{0.5f, -1.0f, 1.0f}) return 1;
+        for (const char* invalid : {"", "0:0.5,", "0:0.5,0:0.7", "3:0.5", "-1:0.5",
+                                    "1:nan", "1:1.1", "1:-0.1", "1", "1:0.8junk", ":0.9"})
+            if (parse_adapt_layers(invalid, 3, -1.0f, 0.0f, 1.0f, layers)) return 1;
+        std::vector<float> usage(6, 4.0f);
+        decay_adapt_usage(usage, 2, 0.25f, layers);
+        if (usage != std::vector<float>{2, 2, 1, 1, 4, 4}) return 1;
+        if (effective_adapt_layers(layers, 0.25f) != std::vector<float>{0.5f, 0.25f, 1.0f}) return 1;
+        decay_adapt_usage(usage, 2, 0.5f);
+        if (usage != std::vector<float>{1, 1, 0.5f, 0.5f, 2, 2}) return 1;
+    }
+    {
+        using basalt::models::qwen4exp::serve::parse_adapt_layers;
+        using basalt::models::qwen4exp::serve::effective_adapt_layers;
+        Fixture f(3, 2);
+        f.res = {0, -1, 1, -1, 2, -1};
+        f.usage = {1.0f, 3.0f, 1.0f, 3.0f, 1.0f, 5.0f};
+        std::vector<float> margins;
+        if (!parse_adapt_layers("0:1.5,2:4", 3, -1.0f, 0.0f, 1000000.0f, margins)) return 1;
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        // Layer 0 overrides the global margin, layer 1 inherits it, layer 2 meets its threshold exactly.
+        const bool saturated = ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f, margins);
+        if (!saturated || swaps.size() != 2 || swaps[0].layer != 2 || swaps[1].layer != 0) return 1;
+        if (effective_adapt_layers(margins, 3.0f) != std::vector<float>{1.5f, 3.0f, 4.0f}) return 1;
+        // A global-only run must still use its scalar on every layer.
+        ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f);
+        if (swaps.size() != 1 || swaps[0].layer != 2) return 1;
+        // A per-layer override can suppress an otherwise eligible promotion.
+        margins[2] = 4.1f;
+        ranker.by_layer(f.input(), 0.0f, 3, 2, swaps, 3.0f, margins);
+        if (swaps.size() != 1 || swaps[0].layer != 0) return 1;
+    }
+    {
+        Fixture f(4, 3);
+        const std::vector<uint64_t> sizes{100, 100, 200, 200};
+        f.res = {0, 1, -1, 2, -1, -1, 3, -1, -1, 4, -1, -1};
+        f.usage = {1, 3, 0, 2, 15, 14, 1, 50, 0, 2, 20, 0};
+        SwapRanker ranker;
+        std::vector<Swap> swaps;
+        // Size-class 200 wins the first transfer (49/200 > 14/100).
+        if (!ranker.by_size(f.input(), sizes, 1, 3, swaps) || swaps.size() != 1 ||
+            swaps[0].layer != 2 || swaps[0].in != 1 || swaps[0].lout != 2 || swaps[0].out != 0) return 1;
+        ranker.by_size(f.input(), sizes, 4, 4, swaps);
+        if (swaps.size() != 4) return 1;
+        auto res = f.res;
+        for (const Swap& s : swaps) {
+            const size_t in = (size_t) s.layer * f.experts + s.in;
+            const size_t out = (size_t) s.lout * f.experts + s.out;
+            if (sizes[s.layer] != sizes[s.lout] || res[in] >= 0 || res[out] < 0) return 1;
+            res[in] = res[out];
+            res[out] = -1;
+        }
+        // Both of the small class's promotions are into layer 1; layer 0 loses one slot.
+        if (res[4] < 0 || res[5] < 0 || res[0] >= 0) return 1;
+        f.protected_experts.assign(f.res.size(), 0);
+        f.protected_experts[0] = f.protected_experts[4] = 1;
+        ranker.by_size(f.input(), sizes, 8, 8, swaps);
+        for (const Swap& s : swaps)
+            if ((s.layer == 1 && s.in == 1) || (s.lout == 0 && s.out == 0)) return 1;
+        ranker.by_size(f.input(), sizes, 8, 8, swaps, 100.0f);
+        if (!swaps.empty()) return 1;
+        f.protected_experts.clear();
+        std::fill(f.usage.begin(), f.usage.end(), 10.0f);
+        ranker.by_size(f.input(), sizes, 8, 8, swaps, 0.0f);
+        if (!swaps.empty()) return 1;  // equal heat must not cause traffic
+        f.usage[4] = f.usage[5] = 20.0f;
+        ranker.by_size(f.input(), sizes, 1, 2, swaps, 0.0f);
+        if (swaps.size() != 1 || swaps[0].layer != 1 || swaps[0].in != 1 ||
+            swaps[0].lout != 1 || swaps[0].out != 0) return 1;
+    }
     Comparison compare;
     if (!compare.check(Fixture(0, 0), "empty geometry", 96)) return 1;
     Fixture ties(kLayers, kExperts);
